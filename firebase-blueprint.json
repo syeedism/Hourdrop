@@ -1,0 +1,385 @@
+{
+  "entities": {
+    "PlatformConfig": {
+      "title": "PlatformConfig",
+      "description": "Hourly USDT Rain configuration persisted across server restarts.",
+      "type": "object",
+      "properties": {
+        "rewardPercent": { "type": "number" },
+        "minBalanceUsd": { "type": "number" },
+        "maxClaimUsd": { "type": "number" },
+        "dropIntervalMinutes": { "type": "integer" },
+        "claimWindowMinutes": { "type": "integer" },
+        "payoutCurrency": { "type": "string", "enum": ["USDT"] },
+        "autoRainEnabled": { "type": "boolean" },
+        "wagerRainEnabled": { "type": "boolean" },
+        "wagerRainPotUsd": { "type": "number" },
+        "wagerRainMinWagerUsd": { "type": "number" },
+        "wagerRainMinOdd": { "type": "number" },
+        "wagerRainLookbackDays": { "type": "integer" },
+        "wagerRainIntervalMinutes": { "type": "integer" },
+        "wagerRainJoinWindowMinutes": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "rewardPercent",
+        "minBalanceUsd",
+        "maxClaimUsd",
+        "dropIntervalMinutes",
+        "claimWindowMinutes",
+        "payoutCurrency",
+        "autoRainEnabled",
+        "updatedAt"
+      ]
+    },
+    "PlatformRainState": {
+      "title": "PlatformRainState",
+      "description": "Shared drop timers, live rounds, coin drops, and trivia drops persisted across server restarts.",
+      "type": "object",
+      "properties": {
+        "currentRainRoundJson": { "type": "string", "maxLength": 65000 },
+        "nextRainAtMs": { "type": "number" },
+        "rainHistoryJson": { "type": "string", "maxLength": 120000 },
+        "currentWagerRainRoundJson": { "type": "string", "maxLength": 65000 },
+        "nextWagerRainAtMs": { "type": "number" },
+        "wagerRainHistoryJson": { "type": "string", "maxLength": 120000 },
+        "coinDropsJson": { "type": "string", "maxLength": 120000 },
+        "triviaDropsJson": { "type": "string", "maxLength": 65000 },
+        "epochMs": { "type": "number" },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "nextRainAtMs",
+        "nextWagerRainAtMs",
+        "epochMs",
+        "updatedAt"
+      ]
+    },
+    "PromoBanner": {
+      "title": "PromoBanner",
+      "description": "Homepage promotional banner managed by the verified admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "enabled": { "type": "boolean" },
+        "badge": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subtitle": { "type": "string", "maxLength": 220 },
+        "ctaText": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "ctaTarget": { "type": "string", "enum": ["wallet", "rain", "games"] },
+        "accentColor": { "type": "string", "enum": ["emerald", "amber", "aurora"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "enabled",
+        "badge",
+        "title",
+        "subtitle",
+        "ctaText",
+        "ctaTarget",
+        "accentColor",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BotUser": {
+      "title": "BotUser",
+      "description": "Automated chat and rain bot profile configured by the admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 20, "pattern": "^[a-zA-Z0-9_]{3,20}$" },
+        "avatarUrl": { "type": "string", "maxLength": 4096 },
+        "rainAmountUsd": { "type": "number" },
+        "chatEnabled": { "type": "boolean" },
+        "rainEnabled": { "type": "boolean" },
+        "customPhrases": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "username", "rainAmountUsd", "chatEnabled", "rainEnabled", "createdAt", "updatedAt"]
+    },
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Authenticated player profile, balances, wager stats, fairness seed, and preferences isolated to owner and admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 20, "pattern": "^[a-zA-Z0-9_]{3,20}$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "authMethod": { "type": "string", "enum": ["local", "google"] },
+        "avatarUrl": { "type": "string", "maxLength": 180000 },
+        "balanceUsdt": { "type": "number" },
+        "rainBalanceUsdt": { "type": "number" },
+        "bonusBalanceUsdt": { "type": "number" },
+        "totalDepositedUsd": { "type": "number" },
+        "hasDeposited": { "type": "boolean" },
+        "erc20Address": { "type": "string", "minLength": 10, "maxLength": 140 },
+        "bep20Address": { "type": "string", "minLength": 10, "maxLength": 140 },
+        "rainWagerRemainingUsd": { "type": "number" },
+        "rainWagerTargetUsd": { "type": "number" },
+        "bonusWagerRemainingUsd": { "type": "number" },
+        "bonusWagerTargetUsd": { "type": "number" },
+        "wagerCompletedUsd": { "type": "number" },
+        "clientSeed": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "nonce": { "type": "integer" },
+        "kycStatus": { "type": "string", "enum": ["unverified", "verified", "rejected"] },
+        "twoFactorEnabled": { "type": "boolean" },
+        "theme": { "type": "string", "enum": ["dark", "light"] },
+        "suspended": { "type": "boolean" },
+        "suspensionReason": { "type": "string", "maxLength": 240 },
+        "updatedAtMs": { "type": "number" },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "id",
+        "username",
+        "email",
+        "balanceUsdt",
+        "bonusBalanceUsdt",
+        "erc20Address",
+        "bep20Address",
+        "rainWagerRemainingUsd",
+        "bonusWagerRemainingUsd",
+        "wagerCompletedUsd",
+        "suspended",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlayerTransactionRecord": {
+      "title": "PlayerTransactionRecord",
+      "description": "Player-owned transaction history stored under /players/{uid}/transactions/{txId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "playerId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "currency": { "type": "string", "enum": ["USDT"] },
+        "network": { "type": "string", "maxLength": 16 },
+        "walletType": { "type": "string", "maxLength": 16 },
+        "amount": { "type": "number" },
+        "usdValue": { "type": "number" },
+        "details": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "address": { "type": "string", "maxLength": 140 },
+        "txHash": { "type": "string", "maxLength": 140 },
+        "reviewedAtMs": { "type": "number" },
+        "reviewedBy": { "type": "string", "maxLength": 120 },
+        "adminNote": { "type": "string", "maxLength": 200 },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "userId",
+        "type",
+        "currency",
+        "amount",
+        "usdValue",
+        "details",
+        "createdAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminUserRecord": {
+      "title": "AdminUserRecord",
+      "description": "Admin-managed persistent snapshot of a registered player account.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 20, "pattern": "^[a-zA-Z0-9_]{3,20}$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "authMethod": { "type": "string", "enum": ["local", "google"] },
+        "firebaseUid": { "type": "string", "maxLength": 128 },
+        "passwordHash": { "type": "string", "maxLength": 256 },
+        "browserRestoreHash": { "type": "string", "maxLength": 128 },
+        "avatarUrl": { "type": "string", "maxLength": 180000 },
+        "isAdmin": { "type": "boolean" },
+        "suspended": { "type": "boolean" },
+        "suspensionReason": { "type": "string", "maxLength": 240 },
+        "kycStatus": { "type": "string", "enum": ["unverified", "verified", "rejected"] },
+        "twoFactorEnabled": { "type": "boolean" },
+        "balanceUsdt": { "type": "number" },
+        "rainBalanceUsdt": { "type": "number" },
+        "bonusBalanceUsdt": { "type": "number" },
+        "erc20Address": { "type": "string", "minLength": 10, "maxLength": 140 },
+        "bep20Address": { "type": "string", "minLength": 10, "maxLength": 140 },
+        "totalDepositedUsd": { "type": "number" },
+        "hasDeposited": { "type": "boolean" },
+        "rainWagerRemainingUsd": { "type": "number" },
+        "rainWagerTargetUsd": { "type": "number" },
+        "bonusWagerRemainingUsd": { "type": "number" },
+        "bonusWagerTargetUsd": { "type": "number" },
+        "wagerCompletedUsd": { "type": "number" },
+        "clientSeed": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "createdAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "username",
+        "email",
+        "authMethod",
+        "isAdmin",
+        "suspended",
+        "balanceUsdt",
+        "bonusBalanceUsdt",
+        "erc20Address",
+        "bep20Address",
+        "totalDepositedUsd",
+        "hasDeposited",
+        "rainWagerRemainingUsd",
+        "bonusWagerRemainingUsd",
+        "wagerCompletedUsd",
+        "clientSeed",
+        "createdAtMs",
+        "updatedAt"
+      ]
+    },
+    "AdminTransactionRecord": {
+      "title": "AdminTransactionRecord",
+      "description": "Admin-managed persistent snapshot of wallet transactions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "currency": { "type": "string", "enum": ["USDT"] },
+        "network": { "type": "string", "maxLength": 16 },
+        "walletType": { "type": "string", "maxLength": 16 },
+        "amount": { "type": "number" },
+        "usdValue": { "type": "number" },
+        "details": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "address": { "type": "string", "maxLength": 140 },
+        "txHash": { "type": "string", "maxLength": 140 },
+        "reviewedAtMs": { "type": "number" },
+        "reviewedBy": { "type": "string", "maxLength": 120 },
+        "adminNote": { "type": "string", "maxLength": 200 },
+        "createdAtMs": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "userId",
+        "type",
+        "currency",
+        "amount",
+        "usdValue",
+        "details",
+        "createdAtMs",
+        "updatedAt"
+      ]
+    },
+    "DepositCurrency": {
+      "title": "DepositCurrency",
+      "description": "Supported deposit currency and chain address managed by verified admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "symbol": { "type": "string", "minLength": 2, "maxLength": 12, "pattern": "^[A-Z0-9]{2,12}$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "network": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "address": { "type": "string", "minLength": 10, "maxLength": 140 },
+        "usdRate": { "type": "number" },
+        "minDepositUsd": { "type": "number" },
+        "enabled": { "type": "boolean" },
+        "isDefault": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "symbol",
+        "name",
+        "network",
+        "address",
+        "usdRate",
+        "minDepositUsd",
+        "enabled",
+        "isDefault",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CashCode": {
+      "title": "CashCode",
+      "description": "Admin-managed claimable USDT cash code with optional wager requirement.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[A-Z0-9_\\-]+$" },
+        "amountUsdt": { "type": "number" },
+        "maxUses": { "type": "integer" },
+        "wagerMultiplier": { "type": "number" },
+        "note": { "type": "string", "maxLength": 140 },
+        "enabled": { "type": "boolean" },
+        "expiresAtMs": { "type": "number" },
+        "claimsJson": { "type": "string", "maxLength": 32000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "code",
+        "amountUsdt",
+        "maxUses",
+        "wagerMultiplier",
+        "enabled",
+        "claimsJson",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/platform/{configId}": {
+      "schema": { "$ref": "#/entities/PlatformConfig" },
+      "description": "Global platform configuration (docId: config) and live rain timer/round schedule (docId: rain_state)."
+    },
+    "/promo_banners/{bannerId}": {
+      "schema": { "$ref": "#/entities/PromoBanner" },
+      "description": "Promotional homepage banners."
+    },
+    "/bots/{botId}": {
+      "schema": { "$ref": "#/entities/BotUser" },
+      "description": "Admin-configured bot users."
+    },
+    "/players/{uid}": {
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "Authenticated player state isolated by UID, readable and writable directly by the player."
+    },
+    "/players/{uid}/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/PlayerTransactionRecord" },
+      "description": "Player-owned transaction history persisted directly to Firestore."
+    },
+    "/admin_users/{userId}": {
+      "schema": { "$ref": "#/entities/AdminUserRecord" },
+      "description": "Admin-persisted player registry for recovery across server restarts."
+    },
+    "/admin_transactions/{txId}": {
+      "schema": { "$ref": "#/entities/AdminTransactionRecord" },
+      "description": "Admin-persisted wallet transaction history."
+    },
+    "/deposit_currencies/{currencyId}": {
+      "schema": { "$ref": "#/entities/DepositCurrency" },
+      "description": "Admin-managed deposit currencies, chain labels, addresses, and USD rates."
+    },
+    "/cash_codes/{codeId}": {
+      "schema": { "$ref": "#/entities/CashCode" },
+      "description": "Admin-managed claimable USDT cash codes and claim logs."
+    }
+  }
+}

@@ -1,0 +1,725 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shared Hardened Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isEmailVerified() && request.auth.token.email == 'syeedly@gmail.com';
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Health check document for client SDK startup validation
+    match /test/connection {
+      allow get: if true;
+      allow list, create, update, delete: if false;
+    }
+
+    // Platform Rain Config & Shared Drop Timer State
+    function isValidPlatformConfig(data) {
+      return data.keys().hasAll([
+          'rewardPercent',
+          'minBalanceUsd',
+          'maxClaimUsd',
+          'dropIntervalMinutes',
+          'claimWindowMinutes',
+          'payoutCurrency',
+          'autoRainEnabled',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'rewardPercent',
+          'minBalanceUsd',
+          'maxClaimUsd',
+          'dropIntervalMinutes',
+          'claimWindowMinutes',
+          'payoutCurrency',
+          'autoRainEnabled',
+          'wagerRainEnabled',
+          'wagerRainPotUsd',
+          'wagerRainMinWagerUsd',
+          'wagerRainMinOdd',
+          'wagerRainLookbackDays',
+          'wagerRainIntervalMinutes',
+          'wagerRainJoinWindowMinutes',
+          'updatedAt'
+        ]) &&
+        data.rewardPercent is number && data.rewardPercent > 0 && data.rewardPercent <= 25 &&
+        data.minBalanceUsd is number && data.minBalanceUsd >= 0.01 && data.minBalanceUsd <= 100000 &&
+        data.maxClaimUsd is number && data.maxClaimUsd >= 0.01 && data.maxClaimUsd <= 10000 &&
+        data.dropIntervalMinutes is int && data.dropIntervalMinutes >= 1 && data.dropIntervalMinutes <= 1440 &&
+        data.claimWindowMinutes is int && data.claimWindowMinutes >= 1 && data.claimWindowMinutes <= 120 &&
+        data.payoutCurrency is string && data.payoutCurrency == 'USDT' &&
+        data.autoRainEnabled is bool &&
+        (!('wagerRainEnabled' in data) || data.wagerRainEnabled is bool) &&
+        (!('wagerRainPotUsd' in data) || (data.wagerRainPotUsd is number && data.wagerRainPotUsd > 0 && data.wagerRainPotUsd <= 100000)) &&
+        (!('wagerRainMinWagerUsd' in data) || (data.wagerRainMinWagerUsd is number && data.wagerRainMinWagerUsd >= 0 && data.wagerRainMinWagerUsd <= 10000000)) &&
+        (!('wagerRainMinOdd' in data) || (data.wagerRainMinOdd is number && data.wagerRainMinOdd >= 1.01 && data.wagerRainMinOdd <= 100)) &&
+        (!('wagerRainLookbackDays' in data) || (data.wagerRainLookbackDays is int && data.wagerRainLookbackDays >= 1 && data.wagerRainLookbackDays <= 365)) &&
+        (!('wagerRainIntervalMinutes' in data) || (data.wagerRainIntervalMinutes is int && data.wagerRainIntervalMinutes >= 1 && data.wagerRainIntervalMinutes <= 1440)) &&
+        (!('wagerRainJoinWindowMinutes' in data) || (data.wagerRainJoinWindowMinutes is int && data.wagerRainJoinWindowMinutes >= 1 && data.wagerRainJoinWindowMinutes <= 120)) &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidRainState(data) {
+      return data.keys().hasAll([
+          'nextRainAtMs',
+          'nextWagerRainAtMs',
+          'epochMs',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'currentRainRoundJson',
+          'nextRainAtMs',
+          'rainHistoryJson',
+          'currentWagerRainRoundJson',
+          'nextWagerRainAtMs',
+          'wagerRainHistoryJson',
+          'coinDropsJson',
+          'triviaDropsJson',
+          'epochMs',
+          'updatedByUid',
+          'updatedAt'
+        ]) &&
+        (!('currentRainRoundJson' in data) || (data.currentRainRoundJson is string && data.currentRainRoundJson.size() <= 65000)) &&
+        data.nextRainAtMs is number && data.nextRainAtMs >= 0 &&
+        (!('rainHistoryJson' in data) || (data.rainHistoryJson is string && data.rainHistoryJson.size() <= 120000)) &&
+        (!('currentWagerRainRoundJson' in data) || (data.currentWagerRainRoundJson is string && data.currentWagerRainRoundJson.size() <= 65000)) &&
+        data.nextWagerRainAtMs is number && data.nextWagerRainAtMs >= 0 &&
+        (!('wagerRainHistoryJson' in data) || (data.wagerRainHistoryJson is string && data.wagerRainHistoryJson.size() <= 120000)) &&
+        (!('coinDropsJson' in data) || (data.coinDropsJson is string && data.coinDropsJson.size() <= 120000)) &&
+        (!('triviaDropsJson' in data) || (data.triviaDropsJson is string && data.triviaDropsJson.size() <= 65000)) &&
+        data.epochMs is number && data.epochMs >= 0 &&
+        (!('updatedByUid' in data) || (data.updatedByUid is string && data.updatedByUid.size() <= 128)) &&
+        data.updatedAt == request.time;
+    }
+
+    match /platform/{configId} {
+      allow get: if configId == 'config' || configId == 'rain_state';
+      allow list: if false;
+      allow create: if (configId == 'config' && isAdmin() && isValidPlatformConfig(incoming())) ||
+        (configId == 'rain_state' && isSignedIn() && isValidRainState(incoming()));
+      allow update: if (configId == 'config' && isAdmin() && isValidPlatformConfig(incoming())) ||
+        (
+          configId == 'rain_state' &&
+          isSignedIn() &&
+          isValidRainState(incoming()) &&
+          (isAdmin() || !('epochMs' in existing()) || incoming().epochMs >= existing().epochMs)
+        );
+      allow delete: if false;
+    }
+
+    // Promotional Banners (public reads enabled banners only, admin full CRUD)
+    function isValidPromoBanner(data) {
+      return data.keys().hasAll([
+          'id',
+          'enabled',
+          'badge',
+          'title',
+          'subtitle',
+          'ctaText',
+          'ctaTarget',
+          'accentColor',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'enabled',
+          'badge',
+          'title',
+          'subtitle',
+          'ctaText',
+          'ctaTarget',
+          'accentColor',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.enabled is bool &&
+        data.badge is string && data.badge.size() >= 1 && data.badge.size() <= 32 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.subtitle is string && data.subtitle.size() <= 220 &&
+        data.ctaText is string && data.ctaText.size() >= 1 && data.ctaText.size() <= 40 &&
+        data.ctaTarget is string && data.ctaTarget in ['wallet', 'rain', 'games'] &&
+        data.accentColor is string && data.accentColor in ['emerald', 'amber', 'aurora'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /promo_banners/{bannerId} {
+      allow get: if isValidId(bannerId) && (existing().enabled == true || isAdmin());
+      allow list: if existing().enabled == true || isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(bannerId) &&
+        isValidPromoBanner(incoming()) &&
+        incoming().id == bannerId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(bannerId) &&
+        isValidPromoBanner(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(bannerId);
+    }
+
+    // Admin Bot Users
+    function isValidBotUser(data) {
+      return data.keys().hasAll([
+          'id',
+          'username',
+          'rainAmountUsd',
+          'chatEnabled',
+          'rainEnabled',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'username',
+          'avatarUrl',
+          'rainAmountUsd',
+          'chatEnabled',
+          'rainEnabled',
+          'customPhrases',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.username is string && data.username.size() >= 3 && data.username.size() <= 20 &&
+        data.username.matches('^[a-zA-Z0-9_]+$') &&
+        (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 4096)) &&
+        data.rainAmountUsd is number && data.rainAmountUsd >= 0 && data.rainAmountUsd <= 1000 &&
+        data.chatEnabled is bool &&
+        data.rainEnabled is bool &&
+        (!('customPhrases' in data) || (data.customPhrases is list && data.customPhrases.size() <= 20 && (data.customPhrases.size() == 0 || (data.customPhrases[0] is string && data.customPhrases[0].size() <= 280)))) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /bots/{botId} {
+      allow get: if isAdmin() && isValidId(botId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(botId) &&
+        isValidBotUser(incoming()) &&
+        incoming().id == botId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(botId) &&
+        isValidBotUser(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(botId);
+    }
+
+    // Player Profiles (PII-isolated; owner can read & persist their own full profile directly, even offline admin)
+    function isValidPlayerProfile(data) {
+      return data.keys().hasAll([
+          'uid',
+          'id',
+          'username',
+          'email',
+          'balanceUsdt',
+          'bonusBalanceUsdt',
+          'erc20Address',
+          'bep20Address',
+          'rainWagerRemainingUsd',
+          'bonusWagerRemainingUsd',
+          'wagerCompletedUsd',
+          'suspended',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'id',
+          'username',
+          'email',
+          'authMethod',
+          'avatarUrl',
+          'balanceUsdt',
+          'rainBalanceUsdt',
+          'bonusBalanceUsdt',
+          'totalDepositedUsd',
+          'hasDeposited',
+          'erc20Address',
+          'bep20Address',
+          'rainWagerRemainingUsd',
+          'rainWagerTargetUsd',
+          'bonusWagerRemainingUsd',
+          'bonusWagerTargetUsd',
+          'wagerCompletedUsd',
+          'clientSeed',
+          'nonce',
+          'kycStatus',
+          'twoFactorEnabled',
+          'theme',
+          'suspended',
+          'suspensionReason',
+          'updatedAtMs',
+          'createdAtMs',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        isValidId(data.id) &&
+        data.username is string && data.username.size() >= 3 && data.username.size() <= 20 &&
+        data.username.matches('^[a-zA-Z0-9_]+$') &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        (!('authMethod' in data) || (data.authMethod is string && data.authMethod in ['local', 'google'])) &&
+        (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 180000)) &&
+        data.balanceUsdt is number && data.balanceUsdt >= 0 && data.balanceUsdt <= 10000000 &&
+        (!('rainBalanceUsdt' in data) || (data.rainBalanceUsdt is number && data.rainBalanceUsdt >= 0 && data.rainBalanceUsdt <= 10000000)) &&
+        data.bonusBalanceUsdt is number && data.bonusBalanceUsdt >= 0 && data.bonusBalanceUsdt <= 10000000 &&
+        (!('totalDepositedUsd' in data) || (data.totalDepositedUsd is number && data.totalDepositedUsd >= 0 && data.totalDepositedUsd <= 100000000)) &&
+        (!('hasDeposited' in data) || data.hasDeposited is bool) &&
+        data.erc20Address is string && data.erc20Address.size() >= 10 && data.erc20Address.size() <= 140 &&
+        data.bep20Address is string && data.bep20Address.size() >= 10 && data.bep20Address.size() <= 140 &&
+        data.rainWagerRemainingUsd is number && data.rainWagerRemainingUsd >= 0 && data.rainWagerRemainingUsd <= 10000000 &&
+        (!('rainWagerTargetUsd' in data) || (data.rainWagerTargetUsd is number && data.rainWagerTargetUsd >= 0 && data.rainWagerTargetUsd <= 10000000)) &&
+        data.bonusWagerRemainingUsd is number && data.bonusWagerRemainingUsd >= 0 && data.bonusWagerRemainingUsd <= 10000000 &&
+        (!('bonusWagerTargetUsd' in data) || (data.bonusWagerTargetUsd is number && data.bonusWagerTargetUsd >= 0 && data.bonusWagerTargetUsd <= 10000000)) &&
+        data.wagerCompletedUsd is number && data.wagerCompletedUsd >= 0 && data.wagerCompletedUsd <= 100000000 &&
+        (!('clientSeed' in data) || (data.clientSeed is string && data.clientSeed.size() >= 1 && data.clientSeed.size() <= 64)) &&
+        (!('nonce' in data) || (data.nonce is int && data.nonce >= 0 && data.nonce <= 100000000)) &&
+        (!('kycStatus' in data) || (data.kycStatus is string && data.kycStatus in ['unverified', 'verified', 'rejected'])) &&
+        (!('twoFactorEnabled' in data) || data.twoFactorEnabled is bool) &&
+        (!('theme' in data) || (data.theme is string && data.theme in ['dark', 'light'])) &&
+        data.suspended is bool &&
+        (!('suspensionReason' in data) || (data.suspensionReason is string && data.suspensionReason.size() <= 240)) &&
+        (!('updatedAtMs' in data) || (data.updatedAtMs is number && data.updatedAtMs >= 0)) &&
+        (!('createdAtMs' in data) || (data.createdAtMs is number && data.createdAtMs >= 0)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /players/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) &&
+        isValidPlayerProfile(incoming()) &&
+        incoming().uid == uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            isOwner(uid) &&
+            ('email' in request.auth.token) &&
+            incoming().email == request.auth.token.email.lower() &&
+            incoming().suspended == false
+          )
+        );
+      allow update: if isValidId(uid) &&
+        isValidPlayerProfile(incoming()) &&
+        incoming().uid == uid &&
+        (!('uid' in existing()) || incoming().uid == existing().uid) &&
+        (!('id' in existing()) || incoming().id == existing().id) &&
+        (!('email' in existing()) || incoming().email == existing().email) &&
+        ((!('createdAt' in existing()) && incoming().createdAt == request.time) || ('createdAt' in existing() && incoming().createdAt == existing().createdAt)) &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            isOwner(uid) &&
+            (!('suspended' in existing()) || existing().suspended == false) &&
+            incoming().suspended == false
+          )
+        );
+      allow delete: if false;
+
+      // Player-owned transactions subcollection
+      function isValidPlayerTransaction(data) {
+        return data.keys().hasAll([
+            'id',
+            'userId',
+            'type',
+            'currency',
+            'amount',
+            'usdValue',
+            'details',
+            'createdAtMs',
+            'createdAt',
+            'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id',
+            'userId',
+            'playerId',
+            'type',
+            'currency',
+            'network',
+            'walletType',
+            'amount',
+            'usdValue',
+            'details',
+            'status',
+            'address',
+            'txHash',
+            'reviewedAtMs',
+            'reviewedBy',
+            'adminNote',
+            'createdAtMs',
+            'createdAt',
+            'updatedAt'
+          ]) &&
+          isValidId(data.id) &&
+          isValidId(data.userId) &&
+          (!('playerId' in data) || isValidId(data.playerId)) &&
+          data.type is string && data.type.size() >= 1 && data.type.size() <= 32 &&
+          data.currency is string && data.currency == 'USDT' &&
+          (!('network' in data) || (data.network is string && data.network.size() <= 16)) &&
+          (!('walletType' in data) || (data.walletType is string && data.walletType.size() <= 16)) &&
+          data.amount is number &&
+          data.usdValue is number && data.usdValue >= 0 &&
+          data.details is string && data.details.size() <= 500 &&
+          (!('status' in data) || (data.status is string && data.status in ['pending', 'approved', 'rejected'])) &&
+          (!('address' in data) || (data.address is string && data.address.size() <= 140)) &&
+          (!('txHash' in data) || (data.txHash is string && data.txHash.size() <= 140)) &&
+          (!('reviewedAtMs' in data) || data.reviewedAtMs is number) &&
+          (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 120)) &&
+          (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 200)) &&
+          data.createdAtMs is number && data.createdAtMs >= 0 &&
+          data.createdAt is timestamp &&
+          data.updatedAt is timestamp;
+      }
+
+      match /transactions/{txId} {
+        allow get: if isValidId(uid) && isValidId(txId) && (isOwner(uid) || isAdmin());
+        allow list: if isValidId(uid) && (isOwner(uid) || isAdmin());
+        allow create: if isValidId(uid) &&
+          isValidId(txId) &&
+          isValidPlayerTransaction(incoming()) &&
+          incoming().id == txId &&
+          incoming().userId == uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time && (
+            isAdmin() ||
+            (
+              isOwner(uid) &&
+              (
+                !(incoming().type in ['deposit', 'withdrawal']) ||
+                !('status' in incoming()) ||
+                incoming().status == 'pending'
+              )
+            )
+          );
+        allow update: if isAdmin() &&
+          isValidId(uid) &&
+          isValidId(txId) &&
+          isValidPlayerTransaction(incoming()) &&
+          incoming().id == txId &&
+          incoming().userId == uid &&
+          (!('id' in existing()) || incoming().id == existing().id) &&
+          (!('userId' in existing()) || incoming().userId == existing().userId) &&
+          ((!('createdAt' in existing()) && incoming().createdAt == request.time) || ('createdAt' in existing() && incoming().createdAt == existing().createdAt)) &&
+          incoming().updatedAt == request.time;
+        allow delete: if isAdmin() && isValidId(uid) && isValidId(txId);
+      }
+    }
+
+    // Admin User Registry (strictly Admin-only persistence across server restarts)
+    function isValidAdminUserRecord(data) {
+      return data.keys().hasAll([
+          'id',
+          'username',
+          'email',
+          'authMethod',
+          'isAdmin',
+          'suspended',
+          'balanceUsdt',
+          'bonusBalanceUsdt',
+          'erc20Address',
+          'bep20Address',
+          'totalDepositedUsd',
+          'hasDeposited',
+          'rainWagerRemainingUsd',
+          'bonusWagerRemainingUsd',
+          'wagerCompletedUsd',
+          'clientSeed',
+          'createdAtMs',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'username',
+          'email',
+          'authMethod',
+          'firebaseUid',
+          'passwordHash',
+          'browserRestoreHash',
+          'avatarUrl',
+          'isAdmin',
+          'suspended',
+          'suspensionReason',
+          'kycStatus',
+          'twoFactorEnabled',
+          'balanceUsdt',
+          'rainBalanceUsdt',
+          'bonusBalanceUsdt',
+          'erc20Address',
+          'bep20Address',
+          'totalDepositedUsd',
+          'hasDeposited',
+          'rainWagerRemainingUsd',
+          'rainWagerTargetUsd',
+          'bonusWagerRemainingUsd',
+          'bonusWagerTargetUsd',
+          'wagerCompletedUsd',
+          'clientSeed',
+          'createdAtMs',
+          'updatedAtMs',
+          'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.username is string && data.username.size() >= 3 && data.username.size() <= 20 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        data.authMethod is string && data.authMethod in ['local', 'google'] &&
+        (!('firebaseUid' in data) || (data.firebaseUid is string && data.firebaseUid.size() <= 128)) &&
+        (!('passwordHash' in data) || (data.passwordHash is string && data.passwordHash.size() <= 256)) &&
+        (!('browserRestoreHash' in data) || (data.browserRestoreHash is string && data.browserRestoreHash.size() <= 128)) &&
+        (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 180000)) &&
+        data.isAdmin is bool &&
+        data.suspended is bool &&
+        (!('suspensionReason' in data) || (data.suspensionReason is string && data.suspensionReason.size() <= 240)) &&
+        (!('kycStatus' in data) || (data.kycStatus is string && data.kycStatus in ['unverified', 'verified', 'rejected'])) &&
+        (!('twoFactorEnabled' in data) || data.twoFactorEnabled is bool) &&
+        data.balanceUsdt is number && data.balanceUsdt >= 0 && data.balanceUsdt <= 10000000 &&
+        (!('rainBalanceUsdt' in data) || (data.rainBalanceUsdt is number && data.rainBalanceUsdt >= 0 && data.rainBalanceUsdt <= 10000000)) &&
+        data.bonusBalanceUsdt is number && data.bonusBalanceUsdt >= 0 && data.bonusBalanceUsdt <= 10000000 &&
+        data.erc20Address is string && data.erc20Address.size() >= 10 && data.erc20Address.size() <= 140 &&
+        data.bep20Address is string && data.bep20Address.size() >= 10 && data.bep20Address.size() <= 140 &&
+        data.totalDepositedUsd is number && data.totalDepositedUsd >= 0 && data.totalDepositedUsd <= 100000000 &&
+        data.hasDeposited is bool &&
+        data.rainWagerRemainingUsd is number && data.rainWagerRemainingUsd >= 0 && data.rainWagerRemainingUsd <= 10000000 &&
+        (!('rainWagerTargetUsd' in data) || (data.rainWagerTargetUsd is number && data.rainWagerTargetUsd >= 0 && data.rainWagerTargetUsd <= 10000000)) &&
+        data.bonusWagerRemainingUsd is number && data.bonusWagerRemainingUsd >= 0 && data.bonusWagerRemainingUsd <= 10000000 &&
+        (!('bonusWagerTargetUsd' in data) || (data.bonusWagerTargetUsd is number && data.bonusWagerTargetUsd >= 0 && data.bonusWagerTargetUsd <= 10000000)) &&
+        data.wagerCompletedUsd is number && data.wagerCompletedUsd >= 0 && data.wagerCompletedUsd <= 100000000 &&
+        data.clientSeed is string && data.clientSeed.size() >= 1 && data.clientSeed.size() <= 64 &&
+        data.createdAtMs is number &&
+        (!('updatedAtMs' in data) || data.updatedAtMs is number) &&
+        data.updatedAt is timestamp;
+    }
+
+    match /admin_users/{userId} {
+      allow get: if isAdmin() && isValidId(userId);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() &&
+        isValidId(userId) &&
+        isValidAdminUserRecord(incoming()) &&
+        incoming().id == userId &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // Admin Transaction Registry (strictly Admin-only persistence across server restarts)
+    function isValidAdminTransactionRecord(data) {
+      return data.keys().hasAll([
+          'id',
+          'userId',
+          'type',
+          'currency',
+          'amount',
+          'usdValue',
+          'details',
+          'createdAtMs',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'userId',
+          'type',
+          'currency',
+          'network',
+          'walletType',
+          'amount',
+          'usdValue',
+          'details',
+          'status',
+          'address',
+          'txHash',
+          'reviewedAtMs',
+          'reviewedBy',
+          'adminNote',
+          'createdAtMs',
+          'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        data.type is string && data.type.size() >= 1 && data.type.size() <= 32 &&
+        data.currency is string && data.currency == 'USDT' &&
+        (!('network' in data) || (data.network is string && data.network.size() <= 16)) &&
+        (!('walletType' in data) || (data.walletType is string && data.walletType.size() <= 16)) &&
+        data.amount is number &&
+        data.usdValue is number && data.usdValue >= 0 &&
+        data.details is string && data.details.size() <= 500 &&
+        (!('status' in data) || (data.status is string && data.status in ['pending', 'approved', 'rejected'])) &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 140)) &&
+        (!('txHash' in data) || (data.txHash is string && data.txHash.size() <= 140)) &&
+        (!('reviewedAtMs' in data) || data.reviewedAtMs is number) &&
+        (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 120)) &&
+        (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 200)) &&
+        data.createdAtMs is number &&
+        data.updatedAt is timestamp;
+    }
+
+    match /admin_transactions/{txId} {
+      allow get: if isAdmin() && isValidId(txId);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() &&
+        isValidId(txId) &&
+        isValidAdminTransactionRecord(incoming()) &&
+        incoming().id == txId &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(txId);
+    }
+
+    // Admin Deposit Currencies (public reads enabled currencies only, admin full CRUD)
+    function isValidDepositCurrency(data) {
+      return data.keys().hasAll([
+          'id',
+          'symbol',
+          'name',
+          'network',
+          'address',
+          'usdRate',
+          'minDepositUsd',
+          'enabled',
+          'isDefault',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'symbol',
+          'name',
+          'network',
+          'address',
+          'usdRate',
+          'minDepositUsd',
+          'enabled',
+          'isDefault',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.symbol is string && data.symbol.size() >= 2 && data.symbol.size() <= 12 &&
+        data.symbol.matches('^[A-Z0-9]+$') &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 40 &&
+        data.network is string && data.network.size() >= 2 && data.network.size() <= 20 &&
+        data.address is string && data.address.size() >= 10 && data.address.size() <= 140 &&
+        data.usdRate is number && data.usdRate > 0 && data.usdRate <= 10000000 &&
+        data.minDepositUsd is number && data.minDepositUsd >= 0.1 && data.minDepositUsd <= 100000 &&
+        data.enabled is bool &&
+        data.isDefault is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /deposit_currencies/{currencyId} {
+      allow get: if isValidId(currencyId) && (existing().enabled == true || isAdmin());
+      allow list: if existing().enabled == true || isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(currencyId) &&
+        isValidDepositCurrency(incoming()) &&
+        incoming().id == currencyId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(currencyId) &&
+        isValidDepositCurrency(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(currencyId);
+    }
+
+    // Admin Cash Codes (strictly Admin-only; non-admin players redeem via server API)
+    function isValidCashCode(data) {
+      return data.keys().hasAll([
+          'id',
+          'code',
+          'amountUsdt',
+          'maxUses',
+          'wagerMultiplier',
+          'enabled',
+          'claimsJson',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'code',
+          'amountUsdt',
+          'maxUses',
+          'wagerMultiplier',
+          'note',
+          'enabled',
+          'expiresAtMs',
+          'claimsJson',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.code is string && data.code.size() >= 3 && data.code.size() <= 24 &&
+        data.code.matches('^[A-Z0-9_\\-]+$') &&
+        data.amountUsdt is number && data.amountUsdt >= 0.01 && data.amountUsdt <= 100000 &&
+        data.maxUses is int && data.maxUses >= 1 && data.maxUses <= 100000 &&
+        data.wagerMultiplier is number && data.wagerMultiplier >= 0 && data.wagerMultiplier <= 100 &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 140)) &&
+        data.enabled is bool &&
+        (!('expiresAtMs' in data) || data.expiresAtMs is number) &&
+        data.claimsJson is string && data.claimsJson.size() <= 32000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /cash_codes/{codeId} {
+      allow get: if isAdmin() && isValidId(codeId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(codeId) &&
+        isValidCashCode(incoming()) &&
+        incoming().id == codeId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(codeId) &&
+        isValidCashCode(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(codeId);
+    }
+  }
+}

@@ -1,0 +1,176 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+:root {
+  --valence-bg: #F4F6FA;
+  --valence-text: #0F172A;
+  --valence-track: #E2E8F0;
+  --valence-thumb: #CBD5E1;
+  --valence-thumb-hover: #94A3B8;
+  color-scheme: light;
+}
+
+.dark {
+  --valence-bg: #0B0E14;
+  --valence-text: #F1F5F9;
+  --valence-track: #0B0E14;
+  --valence-thumb: #232B3E;
+  --valence-thumb-hover: #334155;
+  color-scheme: dark;
+}
+
+@layer base {
+  html, body {
+    background-color: var(--valence-bg);
+    color: var(--valence-text);
+    font-family: var(--font-sans);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom adaptive scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--valence-track);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--valence-thumb);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--valence-thumb-hover);
+}
+
+/* Game visual animations (compositor-only properties) */
+@keyframes valence-pop-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes valence-card-deal {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -16px, 0) scale(0.86) rotate(-4deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+}
+
+@keyframes valence-mine-shake {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  20% {
+    transform: translate3d(-6px, 3px, 0);
+  }
+  40% {
+    transform: translate3d(6px, -3px, 0);
+  }
+  60% {
+    transform: translate3d(-4px, -2px, 0);
+  }
+  80% {
+    transform: translate3d(4px, 2px, 0);
+  }
+}
+
+@keyframes valence-dice-tumble {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+  25% {
+    transform: translate3d(0, -8px, 0) rotate(-14deg) scale(1.07);
+  }
+  50% {
+    transform: translate3d(0, 2px, 0) rotate(12deg) scale(0.95);
+  }
+  75% {
+    transform: translate3d(0, -4px, 0) rotate(-6deg) scale(1.04);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+}
+
+@keyframes valence-win-ring {
+  0% {
+    opacity: 0.75;
+    transform: scale(0.6);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.55);
+  }
+}
+
+@keyframes valence-ambient-float {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.45;
+  }
+  50% {
+    transform: translate3d(0, -10px, 0) scale(1.06);
+    opacity: 0.75;
+  }
+}
+
+.animate-game-pop {
+  animation: valence-pop-in 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-card-deal {
+  animation: valence-card-deal 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-board-shake {
+  animation: valence-mine-shake 360ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+.animate-dice-tumble {
+  animation: valence-dice-tumble 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-win-ring {
+  animation: valence-win-ring 560ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-ambient-float {
+  animation: valence-ambient-float 5.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-game-pop,
+  .animate-card-deal,
+  .animate-board-shake,
+  .animate-dice-tumble,
+  .animate-win-ring,
+  .animate-ambient-float {
+    animation: none !important;
+  }
+}
