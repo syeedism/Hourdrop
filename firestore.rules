@@ -68,6 +68,7 @@ service cloud.firestore {
           'wagerRainLookbackDays',
           'wagerRainIntervalMinutes',
           'wagerRainJoinWindowMinutes',
+          'gameHouseEdgesJson',
           'updatedAt'
         ]) &&
         data.rewardPercent is number && data.rewardPercent > 0 && data.rewardPercent <= 25 &&
@@ -84,6 +85,7 @@ service cloud.firestore {
         (!('wagerRainLookbackDays' in data) || (data.wagerRainLookbackDays is int && data.wagerRainLookbackDays >= 1 && data.wagerRainLookbackDays <= 365)) &&
         (!('wagerRainIntervalMinutes' in data) || (data.wagerRainIntervalMinutes is int && data.wagerRainIntervalMinutes >= 1 && data.wagerRainIntervalMinutes <= 1440)) &&
         (!('wagerRainJoinWindowMinutes' in data) || (data.wagerRainJoinWindowMinutes is int && data.wagerRainJoinWindowMinutes >= 1 && data.wagerRainJoinWindowMinutes <= 120)) &&
+        (!('gameHouseEdgesJson' in data) || (data.gameHouseEdgesJson is string && data.gameHouseEdgesJson.size() <= 4000)) &&
         data.updatedAt == request.time;
     }
 
@@ -103,6 +105,8 @@ service cloud.firestore {
           'wagerRainHistoryJson',
           'coinDropsJson',
           'triviaDropsJson',
+          'wagerRacesJson',
+          'pinnedChatMessageId',
           'epochMs',
           'updatedByUid',
           'updatedAt'
@@ -115,6 +119,8 @@ service cloud.firestore {
         (!('wagerRainHistoryJson' in data) || (data.wagerRainHistoryJson is string && data.wagerRainHistoryJson.size() <= 120000)) &&
         (!('coinDropsJson' in data) || (data.coinDropsJson is string && data.coinDropsJson.size() <= 120000)) &&
         (!('triviaDropsJson' in data) || (data.triviaDropsJson is string && data.triviaDropsJson.size() <= 65000)) &&
+        (!('wagerRacesJson' in data) || (data.wagerRacesJson is string && data.wagerRacesJson.size() <= 120000)) &&
+        (!('pinnedChatMessageId' in data) || (data.pinnedChatMessageId is string && data.pinnedChatMessageId.size() <= 128)) &&
         data.epochMs is number && data.epochMs >= 0 &&
         (!('updatedByUid' in data) || (data.updatedByUid is string && data.updatedByUid.size() <= 128)) &&
         data.updatedAt == request.time;
@@ -226,8 +232,8 @@ service cloud.firestore {
     }
 
     match /bots/{botId} {
-      allow get: if isAdmin() && isValidId(botId);
-      allow list: if isAdmin();
+      allow get: if isValidId(botId) && (existing().rainAmountUsd >= 0 || isAdmin());
+      allow list: if existing().rainAmountUsd >= 0 || isAdmin();
       allow create: if isAdmin() &&
         isValidId(botId) &&
         isValidBotUser(incoming()) &&
@@ -280,6 +286,9 @@ service cloud.firestore {
           'bonusWagerRemainingUsd',
           'bonusWagerTargetUsd',
           'wagerCompletedUsd',
+          'wagerLedgerJson',
+          'rainBypassRequirements',
+          'wagerMilestonesJson',
           'clientSeed',
           'nonce',
           'kycStatus',
@@ -311,6 +320,9 @@ service cloud.firestore {
         data.bonusWagerRemainingUsd is number && data.bonusWagerRemainingUsd >= 0 && data.bonusWagerRemainingUsd <= 10000000 &&
         (!('bonusWagerTargetUsd' in data) || (data.bonusWagerTargetUsd is number && data.bonusWagerTargetUsd >= 0 && data.bonusWagerTargetUsd <= 10000000)) &&
         data.wagerCompletedUsd is number && data.wagerCompletedUsd >= 0 && data.wagerCompletedUsd <= 100000000 &&
+        (!('wagerLedgerJson' in data) || (data.wagerLedgerJson is string && data.wagerLedgerJson.size() <= 120000)) &&
+        (!('rainBypassRequirements' in data) || data.rainBypassRequirements is bool) &&
+        (!('wagerMilestonesJson' in data) || (data.wagerMilestonesJson is string && data.wagerMilestonesJson.size() <= 65000)) &&
         (!('clientSeed' in data) || (data.clientSeed is string && data.clientSeed.size() >= 1 && data.clientSeed.size() <= 64)) &&
         (!('nonce' in data) || (data.nonce is int && data.nonce >= 0 && data.nonce <= 100000000)) &&
         (!('kycStatus' in data) || (data.kycStatus is string && data.kycStatus in ['unverified', 'verified', 'rejected'])) &&
@@ -429,7 +441,15 @@ service cloud.firestore {
               (
                 !(incoming().type in ['deposit', 'withdrawal']) ||
                 !('status' in incoming()) ||
-                incoming().status == 'pending'
+                incoming().status == 'pending' ||
+                (
+                  incoming().type == 'deposit' &&
+                  incoming().status == 'approved' &&
+                  ('txHash' in incoming()) &&
+                  incoming().txHash is string &&
+                  incoming().txHash.size() >= 10 &&
+                  incoming().txHash.size() <= 140
+                )
               )
             )
           );
@@ -445,6 +465,217 @@ service cloud.firestore {
           incoming().updatedAt == request.time;
         allow delete: if isAdmin() && isValidId(uid) && isValidId(txId);
       }
+
+      // Player-owned 1-on-1 support thread messages
+      function isValidSupportMessage(data) {
+        return data.keys().hasAll([
+            'id',
+            'userId',
+            'username',
+            'senderRole',
+            'senderName',
+            'text',
+            'readByAdmin',
+            'readByUser',
+            'createdAtMs',
+            'createdAt',
+            'updatedAt'
+          ]) &&
+          data.keys().hasOnly([
+            'id',
+            'userId',
+            'playerId',
+            'username',
+            'avatarUrl',
+            'senderRole',
+            'senderName',
+            'text',
+            'readByAdmin',
+            'readByUser',
+            'createdAtMs',
+            'createdAt',
+            'updatedAt'
+          ]) &&
+          isValidId(data.id) &&
+          isValidId(data.userId) &&
+          (!('playerId' in data) || isValidId(data.playerId)) &&
+          data.username is string && data.username.size() >= 1 && data.username.size() <= 40 &&
+          (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 180000)) &&
+          data.senderRole is string && data.senderRole in ['user', 'admin'] &&
+          data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 40 &&
+          data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
+          data.readByAdmin is bool &&
+          data.readByUser is bool &&
+          data.createdAtMs is number && data.createdAtMs >= 0 &&
+          data.createdAt is timestamp &&
+          data.updatedAt is timestamp;
+      }
+
+      match /support_messages/{msgId} {
+        allow get: if isValidId(uid) && isValidId(msgId) && (isOwner(uid) || isAdmin());
+        allow list: if isValidId(uid) && (isOwner(uid) || isAdmin());
+        allow create: if isValidId(uid) &&
+          isValidId(msgId) &&
+          isValidSupportMessage(incoming()) &&
+          incoming().id == msgId &&
+          incoming().userId == uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time && (
+            (isAdmin() && incoming().senderRole == 'admin') ||
+            (isOwner(uid) && incoming().senderRole == 'user')
+          );
+        allow update: if isValidId(uid) &&
+          isValidId(msgId) &&
+          isValidSupportMessage(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isAdmin() ||
+            (
+              isOwner(uid) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['readByUser', 'updatedAt'])
+            )
+          );
+        allow delete: if isAdmin() && isValidId(uid) && isValidId(msgId);
+      }
+    }
+
+    // Persistent Public Chat Messages & Admin Notices
+    function isValidChatMessage(data) {
+      return data.keys().hasAll([
+          'id',
+          'userId',
+          'username',
+          'type',
+          'text',
+          'createdAtMs',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'userId',
+          'username',
+          'avatarUrl',
+          'isAdmin',
+          'type',
+          'text',
+          'metaJson',
+          'createdAtMs',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.username is string && data.username.size() >= 1 && data.username.size() <= 40 &&
+        (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 180000)) &&
+        (!('isAdmin' in data) || data.isAdmin is bool) &&
+        data.type is string && data.type.size() >= 1 && data.type.size() <= 32 &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 600 &&
+        (!('metaJson' in data) || (data.metaJson is string && data.metaJson.size() <= 8000)) &&
+        data.createdAtMs is number && data.createdAtMs >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /chat_messages/{msgId} {
+      allow get: if isValidId(msgId) && existing().createdAtMs >= 0;
+      allow list: if existing().createdAtMs >= 0;
+      allow create: if isValidId(msgId) &&
+        isValidChatMessage(incoming()) &&
+        incoming().id == msgId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (isSignedIn() && incoming().type != 'admin_notice' && (!('isAdmin' in incoming()) || incoming().isAdmin == false))
+        );
+      allow update, delete: if isAdmin() && isValidId(msgId);
+    }
+
+    // Persistent Recent Settled Bets Feed
+    function isValidRecentBet(data) {
+      return data.keys().hasAll([
+          'id',
+          'userId',
+          'username',
+          'game',
+          'currency',
+          'betAmount',
+          'betUsd',
+          'multiplier',
+          'payoutAmount',
+          'payoutUsd',
+          'profitAmount',
+          'won',
+          'summary',
+          'serverSeedHash',
+          'clientSeed',
+          'nonce',
+          'createdAtMs',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'userId',
+          'username',
+          'avatarUrl',
+          'game',
+          'currency',
+          'walletType',
+          'betAmount',
+          'betUsd',
+          'multiplier',
+          'payoutAmount',
+          'payoutUsd',
+          'profitAmount',
+          'won',
+          'summary',
+          'serverSeedHash',
+          'serverSeedRevealed',
+          'clientSeed',
+          'nonce',
+          'gameDataJson',
+          'createdAtMs',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.userId is string && data.userId.size() >= 3 && data.userId.size() <= 128 &&
+        data.username is string && data.username.size() >= 1 && data.username.size() <= 40 &&
+        (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 180000)) &&
+        data.game is string && data.game in ['mines', 'dice', 'tower', 'blackjack', 'baccarat', 'limbo', 'keno', 'crash', 'slide', 'color_game'] &&
+        data.currency is string && data.currency == 'USDT' &&
+        (!('walletType' in data) || (data.walletType is string && data.walletType.size() <= 16)) &&
+        data.betAmount is number && data.betAmount >= 0 &&
+        data.betUsd is number && data.betUsd >= 0 &&
+        data.multiplier is number && data.multiplier >= 0 &&
+        data.payoutAmount is number && data.payoutAmount >= 0 &&
+        data.payoutUsd is number && data.payoutUsd >= 0 &&
+        data.profitAmount is number &&
+        data.won is bool &&
+        data.summary is string && data.summary.size() <= 240 &&
+        data.serverSeedHash is string && data.serverSeedHash.size() <= 128 &&
+        (!('serverSeedRevealed' in data) || (data.serverSeedRevealed is string && data.serverSeedRevealed.size() <= 128)) &&
+        data.clientSeed is string && data.clientSeed.size() <= 64 &&
+        data.nonce is int && data.nonce >= 0 &&
+        (!('gameDataJson' in data) || (data.gameDataJson is string && data.gameDataJson.size() <= 16000)) &&
+        data.createdAtMs is number && data.createdAtMs >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /recent_bets/{betId} {
+      allow get: if isValidId(betId) && existing().createdAtMs >= 0;
+      allow list: if existing().createdAtMs >= 0;
+      allow create: if isValidId(betId) &&
+        isValidRecentBet(incoming()) &&
+        incoming().id == betId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isSignedIn();
+      allow update, delete: if isAdmin() && isValidId(betId);
     }
 
     // Admin User Registry (strictly Admin-only persistence across server restarts)
@@ -495,6 +726,9 @@ service cloud.firestore {
           'bonusWagerRemainingUsd',
           'bonusWagerTargetUsd',
           'wagerCompletedUsd',
+          'wagerLedgerJson',
+          'rainBypassRequirements',
+          'wagerMilestonesJson',
           'clientSeed',
           'createdAtMs',
           'updatedAtMs',
@@ -525,6 +759,9 @@ service cloud.firestore {
         data.bonusWagerRemainingUsd is number && data.bonusWagerRemainingUsd >= 0 && data.bonusWagerRemainingUsd <= 10000000 &&
         (!('bonusWagerTargetUsd' in data) || (data.bonusWagerTargetUsd is number && data.bonusWagerTargetUsd >= 0 && data.bonusWagerTargetUsd <= 10000000)) &&
         data.wagerCompletedUsd is number && data.wagerCompletedUsd >= 0 && data.wagerCompletedUsd <= 100000000 &&
+        (!('wagerLedgerJson' in data) || (data.wagerLedgerJson is string && data.wagerLedgerJson.size() <= 120000)) &&
+        (!('rainBypassRequirements' in data) || data.rainBypassRequirements is bool) &&
+        (!('wagerMilestonesJson' in data) || (data.wagerMilestonesJson is string && data.wagerMilestonesJson.size() <= 65000)) &&
         data.clientSeed is string && data.clientSeed.size() >= 1 && data.clientSeed.size() <= 64 &&
         data.createdAtMs is number &&
         (!('updatedAtMs' in data) || data.updatedAtMs is number) &&

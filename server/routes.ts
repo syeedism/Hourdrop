@@ -5,7 +5,10 @@ import QRCode from 'qrcode';
 import {
   DEFAULT_USDT_DEPOSIT_ADDRESS,
   generateBase32Secret,
+  generateClientSeed,
+  generateDepositAddresses,
   generateRecoveryCodes,
+  generateServerSeed,
   hashPassword,
   sha256Hex,
   signSessionToken,
@@ -14,7 +17,50 @@ import {
   verifyTotpCode,
 } from './cryptoUtils.ts';
 import { verifyFirebaseGoogleToken } from './firebaseAdmin.ts';
-import { fetchPlayerFromFirestoreAsUser, type FirestorePlayerRecord } from './firestoreRest.ts';
+import {
+  getDetailedEmailProviderStatus,
+  getEmailProviderStatus,
+  sendBannerPromoEmail,
+  sendDepositRejectedEmail,
+  sendDepositRequestedEmail,
+  sendPromotionEmailBroadcast,
+  sendTestEmail,
+  sendWithdrawApprovedEmail,
+  sendWithdrawRejectedEmail,
+  sendWithdrawRequestedEmail,
+} from './emailService.ts';
+import {
+  clearChatMessagesDb,
+  createSessionDb,
+  deleteBotDb,
+  deleteCashCodeDb,
+  deleteChatMessageDb,
+  deleteDepositCurrencyDb,
+  deletePromoBannerDb,
+  deleteSessionByTokenDb,
+  getSessionByTokenDb,
+  getUserByIdDb,
+  insertAdminLogDb,
+  markSupportReadByAdminDb,
+  markSupportReadByUserDb,
+  revealBetsServerSeedDb,
+  touchSessionDb,
+  updateUserReferencesForProfileDb,
+  upsertBetDb,
+  upsertBotDb,
+  upsertCashCodeDb,
+  upsertChatMessageDb,
+  upsertCoinDropDb,
+  upsertDepositCurrencyDb,
+  upsertKycHashDb,
+  upsertPromoBannerDb,
+  upsertRainRoundDb,
+  upsertSupportMessageDb,
+  upsertTransactionDb,
+  upsertTriviaDropDb,
+  upsertUserDb,
+  upsertWagerRaceDb,
+} from '../src/db/repository.ts';
 import {
   approveDepositTransaction,
   registerDepositExpectation,
@@ -28,9 +74,12 @@ import {
   cashoutTower,
   pickTowerColumn,
   playBaccarat,
+  playColorGame,
+  playCrash,
   playDice,
   playKeno,
   playLimbo,
+  playSlide,
   revealMinesTile,
   rotateServerSeed,
   startBlackjack,
@@ -38,7 +87,9 @@ import {
   startTower,
 } from './gamesEngine.ts';
 import {
+  applyWagerProgression,
   broadcastBet,
+  broadcastChatCleared,
   broadcastChatMessage,
   broadcastChatPin,
   broadcastChatRemoved,
@@ -47,12 +98,14 @@ import {
   broadcastProfileUpdated,
   broadcastPromoBanners,
   broadcastRainState,
+  broadcastWagerRaces,
   closeRainRound,
   closeTriviaDrop,
   closeWagerRainRound,
   createCoinDrop,
   createTriviaDrop,
   getOnlineUserCount,
+  getWagerRaceSummaries,
   joinCoinDropForUser,
   joinRainForBot,
   joinRainForUser,
@@ -64,25 +117,33 @@ import {
   postBotChatMessage,
   sendSupportMessageWs,
   settleCoinDrop,
+  settleWagerRace,
   startRainRound,
+  startWagerRace,
   startWagerRainRound,
   submitTriviaAnswerForUser,
 } from './rainEngine.ts';
 import {
   ADMIN_EMAIL,
+  DEFAULT_GAME_HOUSE_EDGES,
+  DEFAULT_SITE_SETTINGS,
   DEFAULT_USDT_BEP20_ID,
   DEFAULT_USDT_ERC20_ID,
   SERVER_BOOT_ID,
   addWalletWagerRequirement,
   createUserRecord,
   currencyToUsd,
+  ensureDbLoaded,
   ensureDefaultDepositCurrencies,
   getPinnedChatMessage,
   getUsdValue,
   markAdminSyncNeeded,
+  persistPlatformStateNow,
   pickRandomBotAvatar,
   recordTransaction,
   roundCrypto,
+  sanitizeGameHouseEdges,
+  sanitizeSiteSettings,
   sanitizeTriviaForClient,
   sanitizeUserForClient,
   saveNow,
@@ -90,66 +151,199 @@ import {
   usdToCurrency,
 } from './store.ts';
 import type {
+  AdminAuditLog,
+  BetRecord,
   BotUserRecord,
+  CashCodeClaim,
   CashCodeRecord,
+  ChatMessage,
+  CoinDropRecord,
+  ColorGameChoice,
   Currency,
   DepositCurrencyConfig,
+  GameHouseEdges,
+  GameType,
   KenoRisk,
   KycStatus,
   PromoBannerConfig,
+  RainRound,
   RainType,
   SupportMessage,
   TowerDifficulty,
   TransactionRecord,
+  TransactionStatus,
+  TriviaDropRecord,
   UsdtNetwork,
   UserRecord,
+  UserWagerMilestone,
+  WagerLedgerEntry,
+  WagerRaceRecord,
   WalletType,
 } from './types.ts';
 
 interface AuthedRequest extends Request {
   authUser?: UserRecord;
+  sessionToken?: string;
+}
+
+const SESSION_COOKIE_NAME = 'valence_sid';
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const PENDING_2FA_TTL_MS = 5 * 60 * 1000;
+
+function parseCookies(req: Request): Record<string, string> {
+  const header = req.headers.cookie;
+  const out: Record<string, string> = {};
+  if (!header) return out;
+  for (const part of header.split(';')) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx === -1) continue;
+    const key = part.slice(0, eqIdx).trim();
+    const val = part.slice(eqIdx + 1).trim();
+    if (!key) continue;
+    try {
+      out[key] = decodeURIComponent(val);
+    } catch {
+      out[key] = val;
+    }
+  }
+  return out;
 }
 
 function extractBearerToken(req: Request): string | null {
   const header = req.headers.authorization;
   if (!header || !header.startsWith('Bearer ')) return null;
-  return header.slice(7).trim();
+  const token = header.slice(7).trim();
+  return token || null;
 }
 
-function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
-  const token = extractBearerToken(req);
-  if (!token) {
-    res.status(401).json({ error: 'Authentication required.' });
-    return;
-  }
-  const payload = verifySessionToken(token);
-  if (!payload || payload.stage !== 'full') {
-    res.status(401).json({ error: 'Invalid or expired session.' });
-    return;
-  }
-  const user = store.users[payload.userId];
-  if (!user) {
-    res.status(401).json({ error: 'User account not found.' });
-    return;
-  }
-  user.lastActiveAt = Date.now();
-  req.authUser = user;
-  next();
+function extractSessionToken(req: Request): string | null {
+  const bearer = extractBearerToken(req);
+  if (bearer) return bearer;
+  const cookies = parseCookies(req);
+  return cookies[SESSION_COOKIE_NAME] || null;
 }
 
-function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
-  requireAuth(req, res, () => {
-    const user = req.authUser!;
-    if (
-      !user.isAdmin ||
-      user.email.toLowerCase() !== ADMIN_EMAIL ||
-      user.authMethod !== 'google'
-    ) {
-      res.status(403).json({ error: 'Administrator privileges required.' });
-      return;
-    }
-    next();
+function isHttpsRequest(req: Request): boolean {
+  if (req.secure) return true;
+  const proto = req.headers['x-forwarded-proto'];
+  if (typeof proto === 'string' && proto.toLowerCase().includes('https')) return true;
+  return false;
+}
+
+function setSessionCookie(req: Request, res: Response, token: string, maxAgeMs = SESSION_TTL_MS): void {
+  const secure = isHttpsRequest(req);
+  res.cookie(SESSION_COOKIE_NAME, token, {
+    httpOnly: true,
+    sameSite: secure ? 'none' : 'lax',
+    secure,
+    path: '/',
+    maxAge: maxAgeMs,
   });
+}
+
+function clearSessionCookie(req: Request, res: Response): void {
+  const secure = isHttpsRequest(req);
+  res.clearCookie(SESSION_COOKIE_NAME, {
+    httpOnly: true,
+    sameSite: secure ? 'none' : 'lax',
+    secure,
+    path: '/',
+  });
+}
+
+async function issueSessionForUser(
+  req: Request,
+  res: Response,
+  user: UserRecord,
+  stage: 'full' | 'pending_2fa'
+): Promise<string> {
+  const isVerifiedAdmin =
+    Boolean(user.isAdmin) &&
+    user.email.toLowerCase() === ADMIN_EMAIL &&
+    user.authMethod === 'google';
+  const ttlMs = stage === 'pending_2fa' ? PENDING_2FA_TTL_MS : SESSION_TTL_MS;
+  const token = signSessionToken(
+    {
+      userId: user.id,
+      email: user.email,
+      authMethod: user.authMethod,
+      isAdmin: isVerifiedAdmin,
+      stage,
+    },
+    ttlMs
+  );
+  await createSessionDb({
+    id: `ses_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`,
+    rawToken: token,
+    userId: user.id,
+    email: user.email,
+    authMethod: user.authMethod,
+    isAdmin: isVerifiedAdmin,
+    stage,
+    expiresAtMs: Date.now() + ttlMs,
+  });
+  if (stage === 'full') {
+    setSessionCookie(req, res, token, ttlMs);
+  }
+  return token;
+}
+
+async function appendAdminLog(params: {
+  adminEmail: string;
+  action: string;
+  targetUserId?: string;
+  targetUsername?: string;
+  reason: string;
+}): Promise<AdminAuditLog> {
+  const entry: AdminAuditLog = {
+    id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+    adminEmail: params.adminEmail,
+    action: params.action,
+    targetUserId: params.targetUserId,
+    targetUsername: params.targetUsername,
+    reason: params.reason,
+    createdAt: Date.now(),
+  };
+  store.adminLogs.unshift(entry);
+  if (store.adminLogs.length > 200) store.adminLogs.length = 200;
+  await insertAdminLogDb(entry);
+  return entry;
+}
+
+async function applyWelcomeBonusIfEnabled(user: UserRecord): Promise<void> {
+  const settings = store.rainConfig.siteSettings || DEFAULT_SITE_SETTINGS;
+  if (!settings.welcomeBonusEnabled) return;
+  const amt = roundCrypto('USDT', Number(settings.welcomeBonusUsdt) || 0);
+  if (amt <= 0) return;
+
+  const targetWallet = settings.welcomeBonusWallet === 'main' ? 'main' : 'bonus';
+  const mult = targetWallet === 'bonus' ? Math.max(0, Number(settings.welcomeBonusWagerMult) || 0) : 0;
+  const reqWager = Number((amt * mult).toFixed(4));
+
+  if (targetWallet === 'bonus') {
+    user.bonusBalanceUsdt = roundCrypto('USDT', (user.bonusBalanceUsdt || 0) + amt);
+    if (reqWager > 0) {
+      addWalletWagerRequirement(user, 'bonus', reqWager);
+    }
+  } else {
+    user.balances.USDT = roundCrypto('USDT', (user.balances.USDT || 0) + amt);
+  }
+
+  const tx = recordTransaction(
+    user.id,
+    'airdrop',
+    'USDT',
+    amt,
+    targetWallet === 'bonus'
+      ? `Welcome Bonus -> Bonus Wallet (+$${amt.toFixed(2)} USDT · ${mult}x wager)`
+      : `Welcome Bonus -> Main Wallet (+$${amt.toFixed(2)} USDT · 0x wager)`,
+    { walletType: targetWallet, status: 'approved' }
+  );
+  await upsertTransactionDb(tx);
+}
+
+function getSiteSettings() {
+  return store.rainConfig.siteSettings || DEFAULT_SITE_SETTINGS;
 }
 
 function consumeTotpOrRecovery(user: UserRecord, code: string): boolean {
@@ -216,11 +410,18 @@ function validateUsernameChoice(cleanUsername: string, excludeUserId?: string): 
 export function createApiRouter() {
   const router = express.Router();
 
-  router.use((req: Request, res: Response, next: NextFunction) => {
+  router.use(async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      await ensureDbLoaded();
+    } catch (err) {
+      console.error('[DB] Failed to hydrate initial state:', err);
+      res.status(503).json({ error: 'Database is initializing or unavailable. Please try again.' });
+      return;
+    }
+
     if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
       const p = req.path || '';
       const skipSync =
-        p === '/admin/hydrate' ||
         p === '/chat/send' ||
         p.startsWith('/support/') ||
         p.startsWith('/admin/support/') ||
@@ -238,18 +439,86 @@ export function createApiRouter() {
     next();
   });
 
-  router.get('/bootstrap', (req: AuthedRequest, res: Response) => {
-    const token = extractBearerToken(req);
-    let currentUser: ReturnType<typeof sanitizeUserForClient> | null = null;
-    if (token) {
-      const payload = verifySessionToken(token);
-      if (payload && payload.stage === 'full' && store.users[payload.userId]) {
-        currentUser = sanitizeUserForClient(store.users[payload.userId]);
+  async function resolveUserFromToken(rawToken: string | null): Promise<{
+    user: UserRecord;
+    token: string;
+    sessionId: string;
+  } | null> {
+    if (!rawToken) return null;
+    const payload = verifySessionToken(rawToken);
+    if (!payload || payload.stage !== 'full') return null;
+
+    const dbSession = await getSessionByTokenDb(rawToken);
+    if (!dbSession || dbSession.stage !== 'full') return null;
+
+    let user = store.users[payload.userId];
+    if (!user) {
+      const fromDb = await getUserByIdDb(payload.userId);
+      if (fromDb) {
+        store.users[fromDb.id] = fromDb;
+        store.emailIndex[fromDb.email.toLowerCase()] = fromDb.id;
+        store.usernameIndex[fromDb.username.toLowerCase()] = fromDb.id;
+        user = fromDb;
       }
+    }
+    if (!user) return null;
+    return { user, token: rawToken, sessionId: dbSession.id };
+  }
+
+  async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
+    try {
+      const token = extractSessionToken(req);
+      if (!token) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      const resolved = await resolveUserFromToken(token);
+      if (!resolved) {
+        res.status(401).json({ error: 'Invalid or expired session.' });
+        return;
+      }
+      void touchSessionDb(resolved.sessionId);
+      resolved.user.lastActiveAt = Date.now();
+      req.authUser = resolved.user;
+      req.sessionToken = resolved.token;
+      next();
+    } catch {
+      res.status(500).json({ error: 'Authentication verification failed.' });
+    }
+  }
+
+  function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
+    void requireAuth(req, res, () => {
+      const user = req.authUser;
+      if (
+        !user ||
+        !user.isAdmin ||
+        user.email.toLowerCase() !== ADMIN_EMAIL ||
+        user.authMethod !== 'google'
+      ) {
+        res.status(403).json({ error: 'Administrator privileges required.' });
+        return;
+      }
+      next();
+    });
+  }
+
+  router.get('/bootstrap', async (req: AuthedRequest, res: Response) => {
+    const token = extractSessionToken(req);
+    let currentUser: ReturnType<typeof sanitizeUserForClient> | null = null;
+    try {
+      const resolved = await resolveUserFromToken(token);
+      if (resolved) {
+        void touchSessionDb(resolved.sessionId);
+        currentUser = sanitizeUserForClient(resolved.user);
+      }
+    } catch {
+      // Ignore transient bootstrap auth lookup errors
     }
     res.json({
       user: currentUser,
       rainConfig: store.rainConfig,
+      siteSettings: getSiteSettings(),
       promoBanners: store.promoBanners,
       depositCurrencies: store.depositCurrencies,
       currentRainRound: store.currentRainRound,
@@ -260,6 +529,7 @@ export function createApiRouter() {
       wagerRainHistory: store.wagerRainHistory.slice(0, 10),
       coinDrops: (store.coinDrops || []).slice(0, 15),
       triviaDrops: (store.triviaDrops || []).slice(0, 15).map(sanitizeTriviaForClient),
+      wagerRaces: getWagerRaceSummaries(),
       chatMessages: store.chatMessages.slice(-80),
       pinnedChatMessage: getPinnedChatMessage(),
       recentBets: store.bets.slice(0, 40),
@@ -276,91 +546,11 @@ export function createApiRouter() {
   // =======================
   // AUTHENTICATION
   // =======================
-  function applyFirestoreRecordToUser(user: UserRecord, fsPlayer: FirestorePlayerRecord) {
-    if (
-      fsPlayer.avatarUrl &&
-      SAFE_AVATAR_DATA_URL_RE.test(fsPlayer.avatarUrl) &&
-      fsPlayer.avatarUrl.length <= MAX_AVATAR_DATA_URL_LENGTH
-    ) {
-      user.avatarUrl = fsPlayer.avatarUrl;
-    }
-    user.firebaseUid = fsPlayer.uid || user.firebaseUid;
-    user.balances.USDT = roundCrypto('USDT', Math.min(10_000_000, Math.max(0, fsPlayer.balanceUsdt || 0)));
-    user.rainBalanceUsdt = roundCrypto(
-      'USDT',
-      Math.min(10_000_000, Math.max(0, fsPlayer.rainBalanceUsdt || 0))
-    );
-    user.bonusBalanceUsdt = roundCrypto(
-      'USDT',
-      Math.min(10_000_000, Math.max(0, fsPlayer.bonusBalanceUsdt || 0))
-    );
-    user.totalDepositedUsd = Math.min(100_000_000, Math.max(0, Number(fsPlayer.totalDepositedUsd || 0)));
-    user.hasDeposited = Boolean(fsPlayer.hasDeposited || user.totalDepositedUsd > 0);
-    user.rainWagerRemainingUsd = Math.min(
-      10_000_000,
-      Math.max(0, Number(fsPlayer.rainWagerRemainingUsd || 0))
-    );
-    user.rainWagerTargetUsd = Math.max(
-      user.rainWagerRemainingUsd,
-      Math.min(10_000_000, Math.max(0, Number(fsPlayer.rainWagerTargetUsd || 0)))
-    );
-    user.bonusWagerRemainingUsd = Math.min(
-      10_000_000,
-      Math.max(0, Number(fsPlayer.bonusWagerRemainingUsd || 0))
-    );
-    user.bonusWagerTargetUsd = Math.max(
-      user.bonusWagerRemainingUsd,
-      Math.min(10_000_000, Math.max(0, Number(fsPlayer.bonusWagerTargetUsd || 0)))
-    );
-    user.wagerCompletedUsd = Math.min(100_000_000, Math.max(0, Number(fsPlayer.wagerCompletedUsd || 0)));
-
-    if (fsPlayer.erc20Address && fsPlayer.erc20Address.length >= 10) {
-      user.depositAddresses.ERC20 = fsPlayer.erc20Address.slice(0, 140);
-    }
-    if (fsPlayer.bep20Address && fsPlayer.bep20Address.length >= 10) {
-      user.depositAddresses.BEP20 = fsPlayer.bep20Address.slice(0, 140);
-    }
-    if (fsPlayer.clientSeed && fsPlayer.clientSeed.length >= 1 && fsPlayer.clientSeed.length <= 64) {
-      user.fairness.clientSeed = fsPlayer.clientSeed;
-    }
-    if (typeof fsPlayer.nonce === 'number' && fsPlayer.nonce >= 0) {
-      user.fairness.nonce = Math.round(fsPlayer.nonce);
-    }
-    if (fsPlayer.kycStatus === 'verified' || fsPlayer.kycStatus === 'rejected') {
-      user.kyc.status = fsPlayer.kycStatus;
-    }
-    if (fsPlayer.suspended && !user.isAdmin) {
-      user.suspended = true;
-      if (fsPlayer.suspensionReason) user.suspensionReason = fsPlayer.suspensionReason;
-    }
-    if (
-      typeof fsPlayer.createdAtMs === 'number' &&
-      fsPlayer.createdAtMs >= 1_600_000_000_000 &&
-      fsPlayer.createdAtMs <= Date.now()
-    ) {
-      user.createdAt = fsPlayer.createdAtMs;
-    }
-
-    if (Array.isArray(fsPlayer.transactions) && fsPlayer.transactions.length > 0) {
-      const existingTxIds = new Set(store.transactions.map((t) => t.id));
-      for (const t of fsPlayer.transactions.slice(0, 150)) {
-        if (!t || !t.id || existingTxIds.has(t.id)) continue;
-        store.transactions.push({
-          ...t,
-          userId: user.id,
-        });
-        existingTxIds.add(t.id);
-      }
-      store.transactions.sort((a, b) => b.createdAt - a.createdAt);
-    }
-  }
-
   async function findOrRestoreFirebaseUser(params: {
     uid: string;
     email: string;
     authMethod: 'local' | 'google';
     displayName?: string;
-    idToken: string;
     isAdmin: boolean;
     passwordHashIfLocal?: string;
   }): Promise<UserRecord> {
@@ -375,35 +565,17 @@ export function createApiRouter() {
       if (params.passwordHashIfLocal && !user.passwordHash) {
         user.passwordHash = params.passwordHashIfLocal;
       }
-      // If server holds an empty shell while Firestore has player data, restore from Firestore
-      if (
-        user.balances.USDT === 0 &&
-        (user.rainBalanceUsdt || 0) === 0 &&
-        user.bonusBalanceUsdt === 0 &&
-        user.totalDepositedUsd === 0 &&
-        (user.wagerCompletedUsd || 0) === 0
-      ) {
-        const fsPlayer = await fetchPlayerFromFirestoreAsUser(params.uid, params.idToken).catch(
-          () => null
-        );
-        if (fsPlayer) {
-          applyFirestoreRecordToUser(user, fsPlayer);
-        }
-      }
       user.lastActiveAt = Date.now();
-      saveNow();
+      await upsertUserDb(user);
       return user;
     }
 
-    const fsPlayer = await fetchPlayerFromFirestoreAsUser(params.uid, params.idToken).catch(
-      () => null
-    );
-    const preferredRaw = (
-      fsPlayer?.username ||
-      params.displayName ||
-      cleanEmail.split('@')[0] ||
-      'player'
-    )
+    const settings = getSiteSettings();
+    if (!settings.registrationsOpen && !params.isAdmin) {
+      throw new Error('New registrations are currently closed by Admin.');
+    }
+
+    const preferredRaw = (params.displayName || cleanEmail.split('@')[0] || 'player')
       .replace(/[^a-zA-Z0-9_]/g, '')
       .slice(0, 16);
     const baseName = preferredRaw || 'player';
@@ -413,13 +585,7 @@ export function createApiRouter() {
       candidate = `${baseName.slice(0, 15)}${suffix++}`;
     }
 
-    const safeId =
-      fsPlayer?.id && /^[a-zA-Z0-9_-]{4,64}$/.test(fsPlayer.id) && !store.users[fsPlayer.id]
-        ? fsPlayer.id
-        : undefined;
-
     user = createUserRecord({
-      id: safeId,
       username: candidate,
       email: cleanEmail,
       authMethod: params.authMethod,
@@ -427,11 +593,8 @@ export function createApiRouter() {
       passwordHash: params.passwordHashIfLocal,
       isAdmin: params.isAdmin,
     });
-
-    if (fsPlayer) {
-      applyFirestoreRecordToUser(user, fsPlayer);
-      saveNow();
-    }
+    await applyWelcomeBonusIfEnabled(user);
+    await upsertUserDb(user);
     return user;
   }
 
@@ -447,6 +610,12 @@ export function createApiRouter() {
 
   router.post('/auth/register', async (req: Request, res: Response) => {
     try {
+      const settings = getSiteSettings();
+      if (!settings.registrationsOpen) {
+        res.status(403).json({ error: 'New account registrations are currently closed by Admin.' });
+        return;
+      }
+
       const { username, email, password, idToken } = req.body as {
         username?: string;
         email?: string;
@@ -502,14 +671,10 @@ export function createApiRouter() {
         isAdmin: false,
       });
 
-      const token = signSessionToken({
-        userId: user.id,
-        email: user.email,
-        authMethod: 'local',
-        isAdmin: false,
-        stage: 'full',
-      });
+      await applyWelcomeBonusIfEnabled(user);
+      await upsertUserDb(user);
 
+      const token = await issueSessionForUser(req, res, user, 'full');
       res.json({ token, user: sanitizeUserForClient(user) });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Registration failed.';
@@ -557,13 +722,11 @@ export function createApiRouter() {
         (decodedEmail ? store.emailIndex[decodedEmail] : undefined);
       let user = userId ? store.users[userId] : undefined;
 
-      // If container restarted and store.users is empty, verify Firebase ID token & restore directly from Firestore
       if (!user && idToken && decodedUid && decodedEmail) {
         user = await findOrRestoreFirebaseUser({
           uid: decodedUid,
           email: decodedEmail,
           authMethod: 'local',
-          idToken,
           isAdmin: false,
           passwordHashIfLocal: hashPassword(password),
         });
@@ -578,11 +741,9 @@ export function createApiRouter() {
       if (user.passwordHash && verifyPassword(password, user.passwordHash)) {
         passwordVerified = true;
       } else if (decodedUid && decodedEmail && decodedEmail === user.email.toLowerCase()) {
-        // Firebase Auth already verified the email/password on the client
         user.passwordHash = hashPassword(password);
         user.firebaseUid = decodedUid;
         passwordVerified = true;
-        saveNow();
       }
 
       if (!passwordVerified) {
@@ -598,32 +759,17 @@ export function createApiRouter() {
 
       if (decodedUid && !user.firebaseUid) {
         user.firebaseUid = decodedUid;
-        saveNow();
       }
+      user.lastActiveAt = Date.now();
+      await upsertUserDb(user);
 
       if (user.twoFactor.enabled) {
-        const tempToken = signSessionToken(
-          {
-            userId: user.id,
-            email: user.email,
-            authMethod: user.authMethod,
-            isAdmin: false,
-            stage: 'pending_2fa',
-          },
-          5 * 60_000
-        );
+        const tempToken = await issueSessionForUser(req, res, user, 'pending_2fa');
         res.json({ requires2FA: true, tempToken });
         return;
       }
 
-      const token = signSessionToken({
-        userId: user.id,
-        email: user.email,
-        authMethod: user.authMethod,
-        isAdmin: false,
-        stage: 'full',
-      });
-
+      const token = await issueSessionForUser(req, res, user, 'full');
       res.json({
         token,
         user: sanitizeUserForClient(user),
@@ -655,7 +801,6 @@ export function createApiRouter() {
         email,
         authMethod: 'google',
         displayName: typeof decoded.name === 'string' ? decoded.name : undefined,
-        idToken,
         isAdmin,
       });
 
@@ -667,28 +812,12 @@ export function createApiRouter() {
       }
 
       if (user.twoFactor.enabled) {
-        const tempToken = signSessionToken(
-          {
-            userId: user.id,
-            email: user.email,
-            authMethod: 'google',
-            isAdmin,
-            stage: 'pending_2fa',
-          },
-          5 * 60_000
-        );
+        const tempToken = await issueSessionForUser(req, res, user, 'pending_2fa');
         res.json({ requires2FA: true, tempToken });
         return;
       }
 
-      const token = signSessionToken({
-        userId: user.id,
-        email: user.email,
-        authMethod: 'google',
-        isAdmin,
-        stage: 'full',
-      });
-
+      const token = await issueSessionForUser(req, res, user, 'full');
       res.json({
         token,
         user: sanitizeUserForClient(user),
@@ -731,7 +860,6 @@ export function createApiRouter() {
         email,
         authMethod,
         displayName: typeof decoded.name === 'string' ? decoded.name : undefined,
-        idToken,
         isAdmin,
       });
 
@@ -742,14 +870,7 @@ export function createApiRouter() {
         return;
       }
 
-      const token = signSessionToken({
-        userId: user.id,
-        email: user.email,
-        authMethod: user.authMethod,
-        isAdmin,
-        stage: 'full',
-      });
-
+      const token = await issueSessionForUser(req, res, user, 'full');
       res.json({
         token,
         user: sanitizeUserForClient(user),
@@ -761,36 +882,55 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/auth/verify-2fa', (req: Request, res: Response) => {
-    const { tempToken, code } = req.body as { tempToken?: string; code?: string };
-    const payload = verifySessionToken(tempToken || '');
-    if (!payload || payload.stage !== 'pending_2fa') {
-      res.status(401).json({ error: '2FA challenge expired. Please sign in again.' });
-      return;
-    }
-    const user = store.users[payload.userId];
-    if (!user || !user.twoFactor.enabled) {
-      res.status(400).json({ error: '2FA is not active on this account.' });
-      return;
-    }
-    if (!consumeTotpOrRecovery(user, code || '')) {
-      res.status(401).json({ error: 'Invalid 2FA or recovery code.' });
-      return;
-    }
+  router.post('/auth/verify-2fa', async (req: Request, res: Response) => {
+    try {
+      const { tempToken, code } = req.body as { tempToken?: string; code?: string };
+      const cleanTemp = tempToken || '';
+      const payload = verifySessionToken(cleanTemp);
+      if (!payload || payload.stage !== 'pending_2fa') {
+        res.status(401).json({ error: '2FA challenge expired. Please sign in again.' });
+        return;
+      }
+      const dbSession = await getSessionByTokenDb(cleanTemp);
+      if (!dbSession || dbSession.stage !== 'pending_2fa') {
+        res.status(401).json({ error: '2FA challenge expired. Please sign in again.' });
+        return;
+      }
+      const user = store.users[payload.userId] || (await getUserByIdDb(payload.userId)) || undefined;
+      if (!user || !user.twoFactor.enabled) {
+        res.status(400).json({ error: '2FA is not active on this account.' });
+        return;
+      }
+      if (!consumeTotpOrRecovery(user, code || '')) {
+        res.status(401).json({ error: 'Invalid 2FA or recovery code.' });
+        return;
+      }
 
-    const token = signSessionToken({
-      userId: user.id,
-      email: user.email,
-      authMethod: user.authMethod,
-      isAdmin: user.isAdmin && user.email.toLowerCase() === ADMIN_EMAIL && user.authMethod === 'google',
-      stage: 'full',
-    });
+      await deleteSessionByTokenDb(cleanTemp);
+      await upsertUserDb(user);
+      const token = await issueSessionForUser(req, res, user, 'full');
 
-    res.json({
-      token,
-      user: sanitizeUserForClient(user),
-      transactions: store.transactions.filter((t) => t.userId === user.id).slice(0, 250),
-    });
+      res.json({
+        token,
+        user: sanitizeUserForClient(user),
+        transactions: store.transactions.filter((t) => t.userId === user.id).slice(0, 250),
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : '2FA verification failed.' });
+    }
+  });
+
+  router.post('/auth/logout', async (req: Request, res: Response) => {
+    const token = extractSessionToken(req);
+    if (token) {
+      try {
+        await deleteSessionByTokenDb(token);
+      } catch {
+        // Ignore missing session deletion errors
+      }
+    }
+    clearSessionCookie(req, res);
+    res.json({ ok: true });
   });
 
   // =======================
@@ -811,6 +951,15 @@ export function createApiRouter() {
     const user = req.authUser!;
     if (user.suspended) {
       res.status(403).json({ error: 'Account is suspended.' });
+      return;
+    }
+    const settings = getSiteSettings();
+    if (settings.maintenanceMode && !user.isAdmin) {
+      res.status(503).json({ error: settings.maintenanceMessage || 'Platform maintenance in progress.' });
+      return;
+    }
+    if (!settings.depositsEnabled && !user.isAdmin) {
+      res.status(403).json({ error: 'Deposits are temporarily paused by Admin.' });
       return;
     }
     const { depositCurrencyId, network, tokenAmount, usdAmount, amount, txHash } = req.body as {
@@ -937,6 +1086,8 @@ export function createApiRouter() {
       recipientAddress: assignedAddress,
     });
     saveNow();
+    await upsertUserDb(user);
+    await upsertTransactionDb(tx);
 
     // Attempt immediate on-chain verification (bounded to 4s so the submit response stays snappy)
     let autoApproved = false;
@@ -979,6 +1130,7 @@ export function createApiRouter() {
         txHash: cleanTxHash || undefined,
         createdAt: tx.createdAt,
       });
+      void sendDepositRequestedEmail(user, tx);
     }
 
     res.json({
@@ -1036,7 +1188,7 @@ export function createApiRouter() {
     });
   });
 
-  router.post('/wallet/transfer-rain', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/wallet/transfer-rain', requireAuth, async (req: AuthedRequest, res: Response) => {
     const user = req.authUser!;
     if (user.suspended) {
       res.status(403).json({ error: 'Account is suspended.' });
@@ -1089,7 +1241,7 @@ export function createApiRouter() {
     if (user.rainBalanceUsdt === 0) {
       user.rainWagerTargetUsd = 0;
     }
-    recordTransaction(
+    const tx = recordTransaction(
       user.id,
       'rain_unlock',
       'USDT',
@@ -1098,6 +1250,8 @@ export function createApiRouter() {
       { walletType: 'main' }
     );
     saveNow();
+    await upsertUserDb(user);
+    await upsertTransactionDb(tx);
     notifyUserWalletUpdated(user.id);
 
     res.json({
@@ -1106,7 +1260,7 @@ export function createApiRouter() {
     });
   });
 
-  router.post('/wallet/transfer-bonus', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/wallet/transfer-bonus', requireAuth, async (req: AuthedRequest, res: Response) => {
     const user = req.authUser!;
     if (user.suspended) {
       res.status(403).json({ error: 'Account is suspended.' });
@@ -1159,7 +1313,7 @@ export function createApiRouter() {
     if (user.bonusBalanceUsdt === 0) {
       user.bonusWagerTargetUsd = 0;
     }
-    recordTransaction(
+    const tx = recordTransaction(
       user.id,
       'bonus_unlock',
       'USDT',
@@ -1168,6 +1322,8 @@ export function createApiRouter() {
       { walletType: 'main' }
     );
     saveNow();
+    await upsertUserDb(user);
+    await upsertTransactionDb(tx);
     notifyUserWalletUpdated(user.id);
 
     res.json({
@@ -1176,10 +1332,23 @@ export function createApiRouter() {
     });
   });
 
-  router.post('/wallet/withdraw', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/wallet/withdraw', requireAuth, async (req: AuthedRequest, res: Response) => {
     const user = req.authUser!;
     if (user.suspended) {
       res.status(403).json({ error: 'Account is suspended.' });
+      return;
+    }
+    const settings = getSiteSettings();
+    if (settings.maintenanceMode && !user.isAdmin) {
+      res.status(503).json({ error: settings.maintenanceMessage || 'Platform maintenance in progress.' });
+      return;
+    }
+    if (!settings.withdrawalsEnabled && !user.isAdmin) {
+      res.status(403).json({ error: 'Withdrawals are temporarily paused by Admin.' });
+      return;
+    }
+    if (settings.requireKycForWithdrawal && user.kyc.status !== 'verified' && !user.isAdmin) {
+      res.status(403).json({ error: 'KYC identity verification is required before withdrawing funds.' });
       return;
     }
 
@@ -1195,6 +1364,14 @@ export function createApiRouter() {
 
     if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) {
       res.status(400).json({ error: 'Enter a valid USDT withdrawal amount.' });
+      return;
+    }
+    if (amount + 1e-9 < settings.minWithdrawalUsd) {
+      res.status(400).json({ error: `Minimum withdrawal is $${settings.minWithdrawalUsd.toFixed(2)} USDT.` });
+      return;
+    }
+    if (amount > settings.maxWithdrawalUsd) {
+      res.status(400).json({ error: `Maximum single withdrawal is $${settings.maxWithdrawalUsd.toLocaleString()} USDT.` });
       return;
     }
     const cleanAddr = (address || '').trim();
@@ -1214,7 +1391,7 @@ export function createApiRouter() {
       'withdrawal',
       currency,
       -cleanAmount,
-      `USDT (${cleanNetwork}) withdrawal pending admin approval (5–20 mins · No KYC): ${cleanAmount} USDT to ${cleanAddr.slice(0, 10)}...${cleanAddr.slice(-6)}`,
+      `USDT (${cleanNetwork}) withdrawal pending admin approval (5–20 mins${settings.requireKycForWithdrawal ? ' · KYC Verified' : ' · No KYC'}): ${cleanAmount} USDT to ${cleanAddr.slice(0, 10)}...${cleanAddr.slice(-6)}`,
       {
         status: 'pending',
         network: cleanNetwork,
@@ -1223,6 +1400,8 @@ export function createApiRouter() {
       }
     );
     saveNow();
+    await upsertUserDb(user);
+    await upsertTransactionDb(tx);
     notifyAdminWalletQueueChanged();
     notifyUserTransactionEvent(user.id, {
       id: `ntf_${crypto.randomUUID().slice(0, 10)}`,
@@ -1247,6 +1426,7 @@ export function createApiRouter() {
       address: cleanAddr,
       createdAt: tx.createdAt,
     });
+    void sendWithdrawRequestedEmail(user, tx);
 
     res.json({
       pending: true,
@@ -1260,7 +1440,7 @@ export function createApiRouter() {
   // =======================
   // AUTOMATIC KYC PIPELINE
   // =======================
-  router.post('/kyc/submit', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/kyc/submit', requireAuth, async (req: AuthedRequest, res: Response) => {
     const user = req.authUser!;
     if (user.kyc.status === 'verified') {
       res.status(400).json({ error: 'KYC is already verified on this account.' });
@@ -1312,6 +1492,7 @@ export function createApiRouter() {
         rejectionReason: 'Document number must be 6–20 alphanumeric characters.',
       };
       saveNow();
+      await upsertUserDb(user);
       res.status(400).json({ error: user.kyc.rejectionReason, user: sanitizeUserForClient(user) });
       return;
     }
@@ -1336,6 +1517,7 @@ export function createApiRouter() {
         rejectionReason: 'Automatic KYC rejected: applicant must be at least 18 years old.',
       };
       saveNow();
+      await upsertUserDb(user);
       res.status(400).json({ error: user.kyc.rejectionReason, user: sanitizeUserForClient(user) });
       return;
     }
@@ -1353,6 +1535,7 @@ export function createApiRouter() {
         rejectionReason: 'Duplicate identity document detected across another Valence account.',
       };
       saveNow();
+      await upsertUserDb(user);
       res.status(409).json({ error: user.kyc.rejectionReason, user: sanitizeUserForClient(user) });
       return;
     }
@@ -1373,6 +1556,8 @@ export function createApiRouter() {
       verifiedAt: now,
     };
     saveNow();
+    await upsertKycHashDb(docHash, user.id);
+    await upsertUserDb(user);
 
     res.json({ user: sanitizeUserForClient(user) });
   });
@@ -1386,6 +1571,7 @@ export function createApiRouter() {
       const secret = generateBase32Secret(20);
       user.twoFactor.pendingSecret = secret;
       saveNow();
+      await upsertUserDb(user);
 
       const otpauthUri = `otpauth://totp/Valence:${encodeURIComponent(user.email)}?secret=${secret}&issuer=Valence&algorithm=SHA1&digits=6&period=30`;
       const qrCodeDataUrl = await QRCode.toDataURL(otpauthUri, {
@@ -1400,7 +1586,7 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/security/2fa/enable', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/security/2fa/enable', requireAuth, async (req: AuthedRequest, res: Response) => {
     const user = req.authUser!;
     const { code } = req.body as { code?: string };
     const pending = user.twoFactor.pendingSecret;
@@ -1422,11 +1608,12 @@ export function createApiRouter() {
       enabledAt: Date.now(),
     };
     saveNow();
+    await upsertUserDb(user);
 
     res.json({ recoveryCodes, user: sanitizeUserForClient(user) });
   });
 
-  router.post('/security/2fa/disable', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/security/2fa/disable', requireAuth, async (req: AuthedRequest, res: Response) => {
     const user = req.authUser!;
     const { code } = req.body as { code?: string };
     if (!user.twoFactor.enabled) {
@@ -1442,13 +1629,14 @@ export function createApiRouter() {
       recoveryCodeHashes: [],
     };
     saveNow();
+    await upsertUserDb(user);
     res.json({ user: sanitizeUserForClient(user) });
   });
 
   // =======================
-  // PLAYER PROFILE (USERNAME & AVATAR)
+  // PLAYER PROFILE (USERNAME, AVATAR & THEME)
   // =======================
-  const handleUpdateProfile = (req: AuthedRequest, res: Response) => {
+  const handleUpdateProfile = async (req: AuthedRequest, res: Response) => {
     const user = req.authUser!;
     if (user.suspended) {
       res.status(403).json({ error: 'Suspended accounts cannot modify profile settings.' });
@@ -1535,6 +1723,13 @@ export function createApiRouter() {
         }
       }
       saveNow();
+      await upsertUserDb(user);
+      await updateUserReferencesForProfileDb(
+        user.id,
+        user.username,
+        user.avatarUrl,
+        Boolean(user.isAdmin && user.email.toLowerCase() === ADMIN_EMAIL && user.authMethod === 'google')
+      );
       broadcastProfileUpdated(user.id, user.username, user.avatarUrl);
     }
 
@@ -1544,10 +1739,35 @@ export function createApiRouter() {
   router.post('/profile', requireAuth, handleUpdateProfile);
   router.patch('/profile', requireAuth, handleUpdateProfile);
 
+  router.post('/profile/theme', requireAuth, async (req: AuthedRequest, res: Response) => {
+    const user = req.authUser!;
+    const { theme } = (req.body || {}) as { theme?: string };
+    user.theme = theme === 'light' ? 'light' : 'dark';
+    await upsertUserDb(user);
+    res.json({ ok: true, theme: user.theme, user: sanitizeUserForClient(user) });
+  });
+
+  router.post('/profile/email-preferences', requireAuth, async (req: AuthedRequest, res: Response) => {
+    const user = req.authUser!;
+    const { emailPromosEnabled } = (req.body || {}) as { emailPromosEnabled?: boolean };
+    if (typeof emailPromosEnabled !== 'boolean') {
+      res.status(400).json({ error: 'emailPromosEnabled must be a boolean.' });
+      return;
+    }
+    user.emailPromosEnabled = emailPromosEnabled;
+    saveNow();
+    await upsertUserDb(user);
+    res.json({
+      ok: true,
+      emailPromosEnabled: user.emailPromosEnabled,
+      user: sanitizeUserForClient(user),
+    });
+  });
+
   // =======================
   // PROVABLY FAIR SEEDS
   // =======================
-  router.post('/fairness/client-seed', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/fairness/client-seed', requireAuth, async (req: AuthedRequest, res: Response) => {
     const user = req.authUser!;
     if (user.activeMines || user.activeTower || user.activeBlackjack) {
       res.status(400).json({ error: 'Finish your active game round before changing client seed.' });
@@ -1561,13 +1781,14 @@ export function createApiRouter() {
     }
     user.fairness.clientSeed = clean;
     saveNow();
+    await upsertUserDb(user);
     res.json({ user: sanitizeUserForClient(user) });
   });
 
-  router.post('/fairness/rotate', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/fairness/rotate', requireAuth, async (req: AuthedRequest, res: Response) => {
     try {
       const user = req.authUser!;
-      const result = rotateServerSeed(user);
+      const result = await rotateServerSeed(user);
       res.json({
         ...result,
         user: sanitizeUserForClient(user),
@@ -1581,7 +1802,7 @@ export function createApiRouter() {
   // =======================
   // FIVE PROVABLY FAIR GAMES
   // =======================
-  router.post('/games/mines/start', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/games/mines/start', requireAuth, async (req: AuthedRequest, res: Response) => {
     try {
       const user = req.authUser!;
       const { betAmount, minesCount, walletType } = req.body as {
@@ -1589,7 +1810,7 @@ export function createApiRouter() {
         minesCount: number;
         walletType?: WalletType;
       };
-      const session = startMines(
+      const session = await startMines(
         user,
         'USDT',
         Number(betAmount),
@@ -1613,11 +1834,11 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/games/mines/reveal', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/games/mines/reveal', requireAuth, async (req: AuthedRequest, res: Response) => {
     try {
       const user = req.authUser!;
       const { tileIndex } = req.body as { tileIndex: number };
-      const result = revealMinesTile(user, Number(tileIndex));
+      const result = await revealMinesTile(user, Number(tileIndex));
       if ('bet' in result && result.bet) {
         broadcastBet(result.bet);
       }
@@ -1627,10 +1848,10 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/games/mines/cashout', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/games/mines/cashout', requireAuth, async (req: AuthedRequest, res: Response) => {
     try {
       const user = req.authUser!;
-      const result = cashoutMines(user);
+      const result = await cashoutMines(user);
       broadcastBet(result.bet);
       res.json({ ...result, user: sanitizeUserForClient(user) });
     } catch (err) {
@@ -1638,7 +1859,7 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/games/dice/roll', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/games/dice/roll', requireAuth, async (req: AuthedRequest, res: Response) => {
     try {
       const user = req.authUser!;
       const { betAmount, mode, target, walletType } = req.body as {
@@ -1647,7 +1868,7 @@ export function createApiRouter() {
         target: number;
         walletType?: WalletType;
       };
-      const result = playDice(
+      const result = await playDice(
         user,
         'USDT',
         Number(betAmount),
@@ -1662,7 +1883,7 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/games/tower/start', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/games/tower/start', requireAuth, async (req: AuthedRequest, res: Response) => {
     try {
       const user = req.authUser!;
       const { betAmount, difficulty, walletType } = req.body as {
@@ -1670,7 +1891,7 @@ export function createApiRouter() {
         difficulty: TowerDifficulty;
         walletType?: WalletType;
       };
-      const session = startTower(
+      const session = await startTower(
         user,
         'USDT',
         Number(betAmount),
@@ -1695,11 +1916,11 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/games/tower/pick', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/games/tower/pick', requireAuth, async (req: AuthedRequest, res: Response) => {
     try {
       const user = req.authUser!;
       const { colIndex } = req.body as { colIndex: number };
-      const result = pickTowerColumn(user, Number(colIndex));
+      const result = await pickTowerColumn(user, Number(colIndex));
       if ('bet' in result && result.bet) {
         broadcastBet(result.bet);
       }
@@ -1709,10 +1930,10 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/games/tower/cashout', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/games/tower/cashout', requireAuth, async (req: AuthedRequest, res: Response) => {
     try {
       const user = req.authUser!;
-      const result = cashoutTower(user);
+      const result = await cashoutTower(user);
       broadcastBet(result.bet);
       res.json({ ...result, user: sanitizeUserForClient(user) });
     } catch (err) {
@@ -1720,14 +1941,14 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/games/blackjack/start', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/games/blackjack/start', requireAuth, async (req: AuthedRequest, res: Response) => {
     try {
       const user = req.authUser!;
       const { betAmount, walletType } = req.body as {
         betAmount: number;
         walletType?: WalletType;
       };
-      const result = startBlackjack(
+      const result = await startBlackjack(
         user,
         'USDT',
         Number(betAmount),
@@ -1742,11 +1963,11 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/games/blackjack/action', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/games/blackjack/action', requireAuth, async (req: AuthedRequest, res: Response) => {
     try {
       const user = req.authUser!;
       const { action } = req.body as { action: 'hit' | 'stand' | 'double' };
-      const result = actionBlackjack(user, action);
+      const result = await actionBlackjack(user, action);
       if ('bet' in result && result.bet) {
         broadcastBet(result.bet);
       }
@@ -1756,7 +1977,7 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/games/baccarat/deal', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/games/baccarat/deal', requireAuth, async (req: AuthedRequest, res: Response) => {
     try {
       const user = req.authUser!;
       const { betAmount, side, walletType } = req.body as {
@@ -1764,7 +1985,7 @@ export function createApiRouter() {
         side: 'player' | 'banker' | 'tie';
         walletType?: WalletType;
       };
-      const result = playBaccarat(
+      const result = await playBaccarat(
         user,
         'USDT',
         Number(betAmount),
@@ -1778,7 +1999,7 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/games/limbo/play', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/games/limbo/play', requireAuth, async (req: AuthedRequest, res: Response) => {
     try {
       const user = req.authUser!;
       const { betAmount, targetMultiplier, walletType } = req.body as {
@@ -1786,7 +2007,7 @@ export function createApiRouter() {
         targetMultiplier: number;
         walletType?: WalletType;
       };
-      const result = playLimbo(
+      const result = await playLimbo(
         user,
         'USDT',
         Number(betAmount),
@@ -1800,7 +2021,7 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/games/keno/play', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/games/keno/play', requireAuth, async (req: AuthedRequest, res: Response) => {
     try {
       const user = req.authUser!;
       const { betAmount, picks, risk, walletType } = req.body as {
@@ -1809,7 +2030,7 @@ export function createApiRouter() {
         risk?: KenoRisk;
         walletType?: WalletType;
       };
-      const result = playKeno(
+      const result = await playKeno(
         user,
         'USDT',
         Number(betAmount),
@@ -1821,6 +2042,74 @@ export function createApiRouter() {
       res.json({ ...result, user: sanitizeUserForClient(user) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to play Keno.' });
+    }
+  });
+
+  router.post('/games/crash/play', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const user = req.authUser!;
+      const { betAmount, targetMultiplier, walletType } = req.body as {
+        betAmount: number;
+        targetMultiplier: number;
+        walletType?: WalletType;
+      };
+      const result = await playCrash(
+        user,
+        'USDT',
+        Number(betAmount),
+        Number(targetMultiplier),
+        normalizeWalletType(walletType)
+      );
+      broadcastBet(result.bet);
+      res.json({ ...result, user: sanitizeUserForClient(user) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to play Crash.' });
+    }
+  });
+
+  router.post('/games/slide/play', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const user = req.authUser!;
+      const { betAmount, targetMultiplier, walletType } = req.body as {
+        betAmount: number;
+        targetMultiplier: number;
+        walletType?: WalletType;
+      };
+      const result = await playSlide(
+        user,
+        'USDT',
+        Number(betAmount),
+        Number(targetMultiplier),
+        normalizeWalletType(walletType)
+      );
+      broadcastBet(result.bet);
+      res.json({ ...result, user: sanitizeUserForClient(user) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to play Slide.' });
+    }
+  });
+
+  router.post('/games/color-game/play', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const user = req.authUser!;
+      const { betAmount, choice, walletType } = req.body as {
+        betAmount: number;
+        choice: ColorGameChoice;
+        walletType?: WalletType;
+      };
+      const result = await playColorGame(
+        user,
+        'USDT',
+        Number(betAmount),
+        choice,
+        normalizeWalletType(walletType)
+      );
+      broadcastBet(result.bet);
+      res.json({ ...result, user: sanitizeUserForClient(user) });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to play Color Game.',
+      });
     }
   });
 
@@ -1879,10 +2168,19 @@ export function createApiRouter() {
     });
   });
 
-  router.post('/cash-codes/redeem', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/cash-codes/redeem', requireAuth, async (req: AuthedRequest, res: Response) => {
     const user = req.authUser!;
     if (user.suspended) {
       res.status(403).json({ error: 'Suspended accounts cannot claim cash codes.' });
+      return;
+    }
+    const settings = getSiteSettings();
+    if (settings.maintenanceMode && !user.isAdmin) {
+      res.status(503).json({ error: settings.maintenanceMessage || 'Platform maintenance in progress.' });
+      return;
+    }
+    if (!settings.cashCodesEnabled && !user.isAdmin) {
+      res.status(403).json({ error: 'Cash Code redemptions are temporarily paused by Admin.' });
       return;
     }
 
@@ -1953,6 +2251,9 @@ export function createApiRouter() {
     );
 
     saveNow();
+    await upsertUserDb(user);
+    await upsertTransactionDb(tx);
+    await upsertCashCodeDb(target);
     notifyUserWalletUpdated(user.id);
     notifyUserTransactionEvent(user.id, {
       id: `notif_${crypto.randomUUID().slice(0, 12)}`,
@@ -1983,6 +2284,11 @@ export function createApiRouter() {
     const user = req.authUser!;
     const isVerifiedAdmin =
       user.isAdmin && user.email.toLowerCase() === ADMIN_EMAIL && user.authMethod === 'google';
+
+    if (!getSiteSettings().chatEnabled && !isVerifiedAdmin) {
+      res.status(403).json({ error: 'Public chat is temporarily muted by Admin.' });
+      return;
+    }
 
     if (user.suspended && !isVerifiedAdmin) {
       res.status(403).json({ error: 'Suspended accounts cannot post in chat.' });
@@ -2091,7 +2397,7 @@ export function createApiRouter() {
     res.json({ messages, unreadCount });
   });
 
-  router.post('/support/send', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/support/send', requireAuth, async (req: AuthedRequest, res: Response) => {
     const user = req.authUser!;
     const { text } = req.body as { text?: string };
     const clean = (text || '').trim();
@@ -2116,11 +2422,12 @@ export function createApiRouter() {
       store.supportMessages.splice(0, store.supportMessages.length - 1500);
     }
     saveNow();
+    await upsertSupportMessageDb(msg);
     sendSupportMessageWs(user.id, msg);
     res.json({ message: msg });
   });
 
-  router.post('/support/read', requireAuth, (req: AuthedRequest, res: Response) => {
+  router.post('/support/read', requireAuth, async (req: AuthedRequest, res: Response) => {
     const user = req.authUser!;
     let updated = false;
     for (const m of store.supportMessages || []) {
@@ -2129,7 +2436,10 @@ export function createApiRouter() {
         updated = true;
       }
     }
-    if (updated) saveNow();
+    if (updated) {
+      saveNow();
+      await markSupportReadByUserDb(user.id);
+    }
     res.json({ ok: true });
   });
 
@@ -2154,8 +2464,6 @@ export function createApiRouter() {
         email: u.email,
         authMethod: u.authMethod,
         firebaseUid: u.firebaseUid,
-        passwordHash: u.passwordHash,
-        browserRestoreHash: u.browserRestoreHash,
         isAdmin: u.isAdmin,
         suspended: u.suspended,
         suspensionReason: u.suspensionReason,
@@ -2176,8 +2484,12 @@ export function createApiRouter() {
         bonusWagerTargetUsd: Number((u.bonusWagerTargetUsd || 0).toFixed(4)),
         wagerRemainingUsd: Number((u.rainWagerRemainingUsd || 0).toFixed(4)),
         wagerCompletedUsd: Number((u.wagerCompletedUsd || 0).toFixed(4)),
+        rainBypassRequirements: Boolean(u.rainBypassRequirements),
+        wagerMilestones: Array.isArray(u.wagerMilestones) ? u.wagerMilestones.slice(0, 40) : [],
         clientSeed: u.fairness?.clientSeed || '',
-        rainEligible: !u.suspended && totalBalanceUsd >= store.rainConfig.minBalanceUsd,
+        rainEligible:
+          !u.suspended &&
+          (Boolean(u.rainBypassRequirements) || totalBalanceUsd >= store.rainConfig.minBalanceUsd),
         kycStatus: u.kyc.status,
         kyc: {
           status: u.kyc.status,
@@ -2190,6 +2502,7 @@ export function createApiRouter() {
           rejectionReason: u.kyc.rejectionReason,
         },
         twoFactorEnabled: u.twoFactor.enabled,
+        emailPromosEnabled: u.emailPromosEnabled !== false,
         createdAt: u.createdAt,
         lastActiveAt: u.lastActiveAt,
       };
@@ -2249,11 +2562,13 @@ export function createApiRouter() {
         }))
         .sort((a, b) => b.createdAt - a.createdAt),
       rainConfig: store.rainConfig,
+      siteSettings: getSiteSettings(),
       promoBanners: store.promoBanners,
       depositCurrencies: store.depositCurrencies,
       cashCodes: store.cashCodes || [],
       coinDrops: (store.coinDrops || []).slice(0, 20),
       triviaDrops: (store.triviaDrops || []).slice(0, 20),
+      wagerRaces: getWagerRaceSummaries(),
       currentRainRound: store.currentRainRound,
       nextRainAt: store.nextRainAt,
       currentWagerRainRound: store.currentWagerRainRound,
@@ -2264,425 +2579,7 @@ export function createApiRouter() {
     });
   });
 
-  router.post('/admin/hydrate', requireAdmin, (req: AuthedRequest, res: Response) => {
-    const {
-      rainConfig,
-      promoBanners,
-      depositCurrencies,
-      cashCodes,
-      bots,
-      users,
-      transactions,
-    } = req.body as {
-      rainConfig?: Partial<typeof store.rainConfig>;
-      promoBanners?: PromoBannerConfig[];
-      depositCurrencies?: DepositCurrencyConfig[];
-      cashCodes?: CashCodeRecord[];
-      bots?: BotUserRecord[];
-      users?: Array<{
-        id: string;
-        username: string;
-        email: string;
-        authMethod?: 'local' | 'google';
-        firebaseUid?: string;
-        passwordHash?: string;
-        browserRestoreHash?: string;
-        avatarUrl?: string;
-        isAdmin?: boolean;
-        suspended?: boolean;
-        suspensionReason?: string;
-        kycStatus?: KycStatus;
-        twoFactorEnabled?: boolean;
-        balanceUsdt?: number;
-        rainBalanceUsdt?: number;
-        bonusBalanceUsdt?: number;
-        erc20Address?: string;
-        bep20Address?: string;
-        totalDepositedUsd?: number;
-        hasDeposited?: boolean;
-        rainWagerRemainingUsd?: number;
-        rainWagerTargetUsd?: number;
-        bonusWagerRemainingUsd?: number;
-        bonusWagerTargetUsd?: number;
-        wagerCompletedUsd?: number;
-        clientSeed?: string;
-        createdAtMs?: number;
-      }>;
-      transactions?: Array<{
-        id: string;
-        userId: string;
-        type: TransactionRecord['type'];
-        currency?: 'USDT';
-        network?: string;
-        walletType?: WalletType;
-        amount: number;
-        usdValue: number;
-        details: string;
-        status?: TransactionRecord['status'];
-        address?: string;
-        txHash?: string;
-        reviewedAtMs?: number;
-        reviewedBy?: string;
-        adminNote?: string;
-        createdAtMs?: number;
-      }>;
-    };
-
-    let restoredUsers = 0;
-    let restoredBanners = 0;
-    let restoredCurrencies = 0;
-    let restoredBots = 0;
-    let restoredTransactions = 0;
-
-    if (rainConfig && typeof rainConfig === 'object') {
-      if (typeof rainConfig.rewardPercent === 'number' && rainConfig.rewardPercent > 0 && rainConfig.rewardPercent <= 25) {
-        store.rainConfig.rewardPercent = rainConfig.rewardPercent;
-      }
-      if (typeof rainConfig.minBalanceUsd === 'number' && rainConfig.minBalanceUsd >= 0.01) {
-        store.rainConfig.minBalanceUsd = rainConfig.minBalanceUsd;
-      }
-      if (typeof rainConfig.maxClaimUsd === 'number' && rainConfig.maxClaimUsd >= 0.01) {
-        store.rainConfig.maxClaimUsd = rainConfig.maxClaimUsd;
-      }
-      if (typeof rainConfig.dropIntervalMinutes === 'number' && rainConfig.dropIntervalMinutes >= 1) {
-        store.rainConfig.dropIntervalMinutes = Math.round(rainConfig.dropIntervalMinutes);
-      }
-      if (typeof rainConfig.claimWindowMinutes === 'number' && rainConfig.claimWindowMinutes >= 1) {
-        store.rainConfig.claimWindowMinutes = Math.round(rainConfig.claimWindowMinutes);
-      }
-      if (typeof rainConfig.autoRainEnabled === 'boolean') {
-        store.rainConfig.autoRainEnabled = rainConfig.autoRainEnabled;
-      }
-      if (typeof rainConfig.wagerRainEnabled === 'boolean') {
-        store.rainConfig.wagerRainEnabled = rainConfig.wagerRainEnabled;
-      }
-      if (typeof rainConfig.wagerRainPotUsd === 'number' && rainConfig.wagerRainPotUsd >= 0.01 && rainConfig.wagerRainPotUsd <= 100000) {
-        store.rainConfig.wagerRainPotUsd = Number(rainConfig.wagerRainPotUsd);
-      }
-      if (typeof rainConfig.wagerRainMinWagerUsd === 'number' && rainConfig.wagerRainMinWagerUsd >= 0 && rainConfig.wagerRainMinWagerUsd <= 10000000) {
-        store.rainConfig.wagerRainMinWagerUsd = Number(rainConfig.wagerRainMinWagerUsd);
-      }
-      if (typeof rainConfig.wagerRainMinOdd === 'number' && rainConfig.wagerRainMinOdd >= 1.01 && rainConfig.wagerRainMinOdd <= 100) {
-        store.rainConfig.wagerRainMinOdd = Number(rainConfig.wagerRainMinOdd);
-      }
-      if (typeof rainConfig.wagerRainLookbackDays === 'number' && rainConfig.wagerRainLookbackDays >= 1 && rainConfig.wagerRainLookbackDays <= 90) {
-        store.rainConfig.wagerRainLookbackDays = Math.round(rainConfig.wagerRainLookbackDays);
-      }
-      if (typeof rainConfig.wagerRainIntervalMinutes === 'number' && rainConfig.wagerRainIntervalMinutes >= 1 && rainConfig.wagerRainIntervalMinutes <= 1440) {
-        store.rainConfig.wagerRainIntervalMinutes = Math.round(rainConfig.wagerRainIntervalMinutes);
-      }
-      if (typeof rainConfig.wagerRainJoinWindowMinutes === 'number' && rainConfig.wagerRainJoinWindowMinutes >= 1 && rainConfig.wagerRainJoinWindowMinutes <= 120) {
-        store.rainConfig.wagerRainJoinWindowMinutes = Math.min(
-          Math.round(rainConfig.wagerRainJoinWindowMinutes),
-          store.rainConfig.wagerRainIntervalMinutes
-        );
-      }
-    }
-
-    if (Array.isArray(promoBanners)) {
-      const existingIds = new Set(store.promoBanners.map((b) => b.id));
-      for (const b of promoBanners) {
-        if (!b || !b.id || !b.title || existingIds.has(b.id) || store.promoBanners.length >= 12) {
-          continue;
-        }
-        store.promoBanners.push({
-          id: b.id,
-          enabled: b.enabled !== false,
-          badge: String(b.badge || 'PROMO').slice(0, 32),
-          title: String(b.title).slice(0, 120),
-          subtitle: String(b.subtitle || '').slice(0, 220),
-          ctaText: String(b.ctaText || 'Open').slice(0, 40),
-          ctaTarget: b.ctaTarget && ['wallet', 'rain', 'games'].includes(b.ctaTarget) ? b.ctaTarget : 'wallet',
-          accentColor:
-            b.accentColor === 'amber'
-              ? 'amber'
-              : b.accentColor === 'aurora'
-                ? 'aurora'
-                : 'emerald',
-          createdAt: Number(b.createdAt) || Date.now(),
-          updatedAt: Number(b.updatedAt) || Date.now(),
-        });
-        existingIds.add(b.id);
-        restoredBanners++;
-      }
-    }
-
-    if (Array.isArray(depositCurrencies)) {
-      const existingCurIds = new Set(store.depositCurrencies.map((c) => c.id));
-      for (const c of depositCurrencies) {
-        if (!c || !c.id || !c.symbol || !c.network || !c.address) continue;
-        if (c.id === DEFAULT_USDT_ERC20_ID || c.id === DEFAULT_USDT_BEP20_ID) {
-          const defTarget = store.depositCurrencies.find((x) => x.id === c.id);
-          if (defTarget && c.address.length >= 10) {
-            defTarget.address = c.address.slice(0, 140);
-            defTarget.enabled = c.enabled !== false;
-            defTarget.minDepositUsd = Math.max(0.1, Number(c.minDepositUsd) || 1);
-            defTarget.updatedAt = Number(c.updatedAt) || Date.now();
-          }
-          continue;
-        }
-        if (existingCurIds.has(c.id) || store.depositCurrencies.length >= 30) continue;
-        const cleanSym = String(c.symbol).trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
-        const cleanNet = String(c.network).trim().slice(0, 20);
-        const cleanAddr = String(c.address).trim().slice(0, 140);
-        if (cleanSym.length < 2 || cleanNet.length < 2 || cleanAddr.length < 10) continue;
-        store.depositCurrencies.push({
-          id: c.id,
-          symbol: cleanSym,
-          name: String(c.name || cleanSym).trim().slice(0, 40) || cleanSym,
-          network: cleanNet,
-          address: cleanAddr,
-          usdRate: Number(c.usdRate) > 0 ? Number(c.usdRate) : 1,
-          minDepositUsd: Math.max(0.1, Number(c.minDepositUsd) || 1),
-          enabled: c.enabled !== false,
-          isDefault: false,
-          createdAt: Number(c.createdAt) || Date.now(),
-          updatedAt: Number(c.updatedAt) || Date.now(),
-        });
-        existingCurIds.add(c.id);
-        restoredCurrencies++;
-      }
-      store.depositCurrencies = ensureDefaultDepositCurrencies(store.depositCurrencies);
-    }
-
-    let restoredCashCodes = 0;
-    if (Array.isArray(cashCodes)) {
-      if (!Array.isArray(store.cashCodes)) store.cashCodes = [];
-      const existingCodeIds = new Set(store.cashCodes.map((c) => c.id));
-      const existingCodesUpper = new Set(store.cashCodes.map((c) => c.code.toUpperCase()));
-      for (const cc of cashCodes) {
-        if (!cc || !cc.id || !cc.code) continue;
-        const cleanCode = String(cc.code).trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24);
-        if (cleanCode.length < 3 || existingCodeIds.has(cc.id) || existingCodesUpper.has(cleanCode)) {
-          continue;
-        }
-        store.cashCodes.push({
-          id: cc.id,
-          code: cleanCode,
-          amountUsdt: Math.max(0.01, Number(cc.amountUsdt) || 1),
-          maxUses: Math.max(1, Math.round(Number(cc.maxUses) || 1)),
-          wagerMultiplier: Math.max(0, Number(cc.wagerMultiplier) || 0),
-          note: typeof cc.note === 'string' ? cc.note.slice(0, 140) : undefined,
-          enabled: cc.enabled !== false,
-          expiresAt: typeof cc.expiresAt === 'number' ? cc.expiresAt : null,
-          claims: Array.isArray(cc.claims) ? cc.claims.slice(0, 500) : [],
-          createdAt: Number(cc.createdAt) || Date.now(),
-          updatedAt: Number(cc.updatedAt) || Date.now(),
-        });
-        existingCodeIds.add(cc.id);
-        existingCodesUpper.add(cleanCode);
-        restoredCashCodes++;
-      }
-    }
-
-    if (Array.isArray(bots)) {
-      for (const bot of bots) {
-        if (!bot || !bot.id || !bot.username || store.bots[bot.id]) continue;
-        store.bots[bot.id] = {
-          id: bot.id,
-          username: bot.username,
-          avatarUrl: bot.avatarUrl || pickRandomBotAvatar(),
-          rainAmountUsd: Number(bot.rainAmountUsd) || 0,
-          chatEnabled: bot.chatEnabled !== false,
-          rainEnabled: bot.rainEnabled !== false,
-          customPhrases: Array.isArray(bot.customPhrases) ? bot.customPhrases.slice(0, 20) : undefined,
-          createdAt: Number(bot.createdAt) || Date.now(),
-        };
-        restoredBots++;
-      }
-    }
-
-    if (Array.isArray(users)) {
-      for (const u of users) {
-        if (!u || !u.id || !u.email) continue;
-        const cleanEmail = u.email.trim().toLowerCase();
-        const existing = store.users[u.id] || (store.emailIndex[cleanEmail] ? store.users[store.emailIndex[cleanEmail]] : undefined);
-        if (existing) {
-          let updatedExisting = false;
-          if (!existing.browserRestoreHash && u.browserRestoreHash) {
-            existing.browserRestoreHash = u.browserRestoreHash;
-            updatedExisting = true;
-          }
-          if (!existing.passwordHash && u.passwordHash && typeof u.passwordHash === 'string' && u.passwordHash.includes(':')) {
-            existing.passwordHash = u.passwordHash;
-            updatedExisting = true;
-          }
-          if (!existing.firebaseUid && u.firebaseUid) {
-            existing.firebaseUid = u.firebaseUid;
-            updatedExisting = true;
-          }
-          if (u.suspended && !existing.suspended && !existing.isAdmin) {
-            existing.suspended = true;
-            if (u.suspensionReason) existing.suspensionReason = u.suspensionReason;
-            updatedExisting = true;
-          }
-          if (
-            existing.kyc.status === 'unverified' &&
-            u.kycStatus &&
-            (u.kycStatus === 'verified' || u.kycStatus === 'rejected')
-          ) {
-            existing.kyc.status = u.kycStatus;
-            updatedExisting = true;
-          }
-          // If server record is blank (0 balances & 0 deposits) while Firestore has persisted progress, restore wallet fields
-          if (
-            existing.balances.USDT === 0 &&
-            (existing.rainBalanceUsdt || 0) === 0 &&
-            existing.bonusBalanceUsdt === 0 &&
-            existing.totalDepositedUsd === 0 &&
-            (existing.wagerCompletedUsd || 0) === 0 &&
-            ((u.balanceUsdt || 0) > 0 ||
-              (u.rainBalanceUsdt || 0) > 0 ||
-              (u.bonusBalanceUsdt || 0) > 0 ||
-              (u.totalDepositedUsd || 0) > 0 ||
-              (u.wagerCompletedUsd || 0) > 0)
-          ) {
-            existing.balances.USDT = roundCrypto('USDT', Math.max(0, Number(u.balanceUsdt) || 0));
-            existing.rainBalanceUsdt = roundCrypto('USDT', Math.max(0, Number(u.rainBalanceUsdt) || 0));
-            existing.bonusBalanceUsdt = roundCrypto('USDT', Math.max(0, Number(u.bonusBalanceUsdt) || 0));
-            existing.totalDepositedUsd = Math.max(0, Number(u.totalDepositedUsd) || 0);
-            existing.hasDeposited = Boolean(u.hasDeposited);
-            existing.rainWagerRemainingUsd = Math.max(0, Number(u.rainWagerRemainingUsd) || 0);
-            existing.rainWagerTargetUsd = Math.max(
-              existing.rainWagerRemainingUsd,
-              Number(u.rainWagerTargetUsd) || 0
-            );
-            existing.bonusWagerRemainingUsd = Math.max(0, Number(u.bonusWagerRemainingUsd) || 0);
-            existing.bonusWagerTargetUsd = Math.max(
-              existing.bonusWagerRemainingUsd,
-              Number(u.bonusWagerTargetUsd) || 0
-            );
-            existing.wagerCompletedUsd = Math.max(0, Number(u.wagerCompletedUsd) || 0);
-            if (u.erc20Address) existing.depositAddresses.ERC20 = u.erc20Address;
-            if (u.bep20Address) existing.depositAddresses.BEP20 = u.bep20Address;
-            if (u.avatarUrl && SAFE_AVATAR_DATA_URL_RE.test(u.avatarUrl)) existing.avatarUrl = u.avatarUrl;
-            updatedExisting = true;
-          }
-          if (updatedExisting) restoredUsers++;
-          continue;
-        }
-
-        const safeName = (u.username || cleanEmail.split('@')[0] || 'player')
-          .replace(/[^a-zA-Z0-9_]/g, '')
-          .slice(0, 18) || 'player';
-        let finalName = safeName.length >= 3 ? safeName : `usr_${safeName}`;
-        let idx = 1;
-        while (store.usernameIndex[finalName.toLowerCase()]) {
-          finalName = `${safeName.slice(0, 14)}${idx++}`;
-        }
-
-        const isVerifiedAdmin = cleanEmail === ADMIN_EMAIL && u.authMethod === 'google';
-        const recreated = createUserRecord({
-          id: u.id,
-          username: finalName,
-          email: cleanEmail,
-          authMethod: u.authMethod === 'google' ? 'google' : 'local',
-          firebaseUid: u.firebaseUid,
-          passwordHash:
-            typeof u.passwordHash === 'string' && u.passwordHash.includes(':')
-              ? u.passwordHash
-              : undefined,
-          browserRestoreHash: u.browserRestoreHash,
-          isAdmin: isVerifiedAdmin,
-        });
-        recreated.suspended = Boolean(u.suspended) && !isVerifiedAdmin;
-        if (recreated.suspended && u.suspensionReason) {
-          recreated.suspensionReason = String(u.suspensionReason).slice(0, 240);
-        }
-        if (u.kycStatus && (u.kycStatus === 'verified' || u.kycStatus === 'rejected')) {
-          recreated.kyc.status = u.kycStatus;
-        }
-        recreated.balances.USDT = roundCrypto('USDT', Math.max(0, Number(u.balanceUsdt) || 0));
-        recreated.rainBalanceUsdt = roundCrypto('USDT', Math.max(0, Number(u.rainBalanceUsdt) || 0));
-        recreated.bonusBalanceUsdt = roundCrypto('USDT', Math.max(0, Number(u.bonusBalanceUsdt) || 0));
-        recreated.depositAddresses = {
-          ERC20: u.erc20Address && u.erc20Address.length >= 10 ? u.erc20Address : DEFAULT_USDT_DEPOSIT_ADDRESS,
-          BEP20: u.bep20Address && u.bep20Address.length >= 10 ? u.bep20Address : DEFAULT_USDT_DEPOSIT_ADDRESS,
-        };
-        recreated.totalDepositedUsd = Math.max(0, Number(u.totalDepositedUsd) || 0);
-        recreated.hasDeposited = Boolean(u.hasDeposited);
-        recreated.rainWagerRemainingUsd = Math.max(0, Number(u.rainWagerRemainingUsd) || 0);
-        recreated.rainWagerTargetUsd = Math.max(
-          recreated.rainWagerRemainingUsd,
-          Number(u.rainWagerTargetUsd) || 0
-        );
-        recreated.bonusWagerRemainingUsd = Math.max(0, Number(u.bonusWagerRemainingUsd) || 0);
-        recreated.bonusWagerTargetUsd = Math.max(
-          recreated.bonusWagerRemainingUsd,
-          Number(u.bonusWagerTargetUsd) || 0
-        );
-        recreated.wagerCompletedUsd = Math.max(0, Number(u.wagerCompletedUsd) || 0);
-        if (u.avatarUrl && SAFE_AVATAR_DATA_URL_RE.test(u.avatarUrl)) {
-          recreated.avatarUrl = u.avatarUrl;
-        }
-        if (u.clientSeed && u.clientSeed.length >= 3 && u.clientSeed.length <= 64) {
-          recreated.fairness.clientSeed = u.clientSeed;
-        }
-        if (typeof u.createdAtMs === 'number' && u.createdAtMs > 0) {
-          recreated.createdAt = u.createdAtMs;
-        }
-        restoredUsers++;
-      }
-    }
-
-    if (Array.isArray(transactions)) {
-      const existingTxIds = new Set(store.transactions.map((t) => t.id));
-      for (const tx of transactions) {
-        if (!tx || !tx.id || !tx.userId || existingTxIds.has(tx.id)) continue;
-        store.transactions.push({
-          id: tx.id,
-          userId: tx.userId,
-          type: tx.type,
-          currency: 'USDT',
-          network: tx.network,
-          walletType: tx.walletType,
-          amount: Number(tx.amount) || 0,
-          usdValue: Math.max(0, Number(tx.usdValue) || 0),
-          details: String(tx.details || '').slice(0, 500),
-          status: tx.status,
-          address: tx.address,
-          txHash: tx.txHash,
-          reviewedAt: tx.reviewedAtMs,
-          reviewedBy: tx.reviewedBy,
-          adminNote: tx.adminNote,
-          createdAt: Number(tx.createdAtMs) || Date.now(),
-        });
-        existingTxIds.add(tx.id);
-        restoredTransactions++;
-      }
-      store.transactions.sort((a, b) => b.createdAt - a.createdAt);
-      if (store.transactions.length > 2500) store.transactions.length = 2500;
-    }
-
-    if (
-      restoredUsers > 0 ||
-      restoredBanners > 0 ||
-      restoredCurrencies > 0 ||
-      restoredCashCodes > 0 ||
-      restoredBots > 0 ||
-      restoredTransactions > 0
-    ) {
-      saveNow();
-      broadcastPromoBanners();
-      broadcastDepositCurrencies();
-      broadcastRainState();
-      broadcastOnlineCount();
-    }
-
-    res.json({
-      ok: true,
-      restored: {
-        users: restoredUsers,
-        banners: restoredBanners,
-        currencies: restoredCurrencies,
-        cashCodes: restoredCashCodes,
-        bots: restoredBots,
-        transactions: restoredTransactions,
-      },
-    });
-  });
-
-  router.post('/admin/users/:userId/balance', requireAdmin, (req: AuthedRequest, res: Response) => {
+  router.post('/admin/users/:userId/balance', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const admin = req.authUser!;
     const { userId } = req.params;
     const target = store.users[userId];
@@ -2734,6 +2631,7 @@ export function createApiRouter() {
       return;
     }
 
+    let createdTx: TransactionRecord;
     const cleanAmt = roundCrypto(currency, amount);
     if (mode === 'debit') {
       const currentBal =
@@ -2763,7 +2661,7 @@ export function createApiRouter() {
       } else {
         target.balances.USDT = roundCrypto(currency, currentBal - cleanAmt);
       }
-      recordTransaction(
+      createdTx = recordTransaction(
         target.id,
         'admin_adjustment',
         currency,
@@ -2785,7 +2683,7 @@ export function createApiRouter() {
       } else {
         target.balances.USDT = roundCrypto(currency, (target.balances.USDT || 0) + cleanAmt);
       }
-      recordTransaction(
+      createdTx = recordTransaction(
         target.id,
         'admin_adjustment',
         currency,
@@ -2795,23 +2693,22 @@ export function createApiRouter() {
       );
     }
 
-    store.adminLogs.unshift({
-      id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+    await appendAdminLog({
       adminEmail: admin.email,
       action: `${mode.toUpperCase()} ${cleanAmt} USDT (${targetWallet.toUpperCase()})${cleanWagerUsd > 0 ? ` (+$${cleanWagerUsd.toFixed(2)} WAGER)` : ''}`,
       targetUserId: target.id,
       targetUsername: target.username,
       reason: cleanReason,
-      createdAt: Date.now(),
     });
-    if (store.adminLogs.length > 200) store.adminLogs.length = 200;
     saveNow();
+    await upsertUserDb(target);
+    await upsertTransactionDb(createdTx);
     notifyUserWalletUpdated(target.id);
 
     res.json({ ok: true });
   });
 
-  router.post('/admin/users/:userId/kyc', requireAdmin, (req: AuthedRequest, res: Response) => {
+  router.post('/admin/users/:userId/kyc', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const admin = req.authUser!;
     const { userId } = req.params;
     const target = store.users[userId];
@@ -2837,21 +2734,20 @@ export function createApiRouter() {
       target.kyc.verifiedAt = undefined;
     }
 
-    store.adminLogs.unshift({
-      id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+    await appendAdminLog({
       adminEmail: admin.email,
       action: `KYC -> ${status.toUpperCase()}`,
       targetUserId: target.id,
       targetUsername: target.username,
       reason: cleanReason,
-      createdAt: Date.now(),
     });
     saveNow();
+    await upsertUserDb(target);
 
     res.json({ ok: true });
   });
 
-  router.post('/admin/users/:userId/suspend', requireAdmin, (req: AuthedRequest, res: Response) => {
+  router.post('/admin/users/:userId/suspend', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const admin = req.authUser!;
     const { userId } = req.params;
     const target = store.users[userId];
@@ -2868,16 +2764,15 @@ export function createApiRouter() {
     target.suspended = Boolean(suspended);
     target.suspensionReason = suspended ? cleanReason : undefined;
 
-    store.adminLogs.unshift({
-      id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+    await appendAdminLog({
       adminEmail: admin.email,
       action: suspended ? 'SUSPEND_USER' : 'RESTORE_USER',
       targetUserId: target.id,
       targetUsername: target.username,
       reason: cleanReason,
-      createdAt: Date.now(),
     });
     saveNow();
+    await upsertUserDb(target);
 
     res.json({ ok: true });
   });
@@ -2885,7 +2780,7 @@ export function createApiRouter() {
   router.post(
     '/admin/users/:userId/deposit-addresses',
     requireAdmin,
-    (req: AuthedRequest, res: Response) => {
+    async (req: AuthedRequest, res: Response) => {
       const admin = req.authUser!;
       const { userId } = req.params;
       const target = store.users[userId];
@@ -2919,20 +2814,347 @@ export function createApiRouter() {
         BEP20: nextBep20,
       };
 
-      store.adminLogs.unshift({
-        id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+      await appendAdminLog({
         adminEmail: admin.email,
         action: 'SET_DEPOSIT_ADDRESSES',
         targetUserId: target.id,
         targetUsername: target.username,
         reason: `ERC20 ${nextErc20.slice(0, 10)}... · BEP20 ${nextBep20.slice(0, 10)}...`,
-        createdAt: Date.now(),
       });
-      if (store.adminLogs.length > 200) store.adminLogs.length = 200;
       saveNow();
+      await upsertUserDb(target);
       notifyUserWalletUpdated(target.id);
 
       res.json({ depositAddresses: target.depositAddresses });
+    }
+  );
+
+  // Admin: Allow user to join rains without any requirements
+  router.post(
+    '/admin/users/:userId/rain-bypass',
+    requireAdmin,
+    async (req: AuthedRequest, res: Response) => {
+      const admin = req.authUser!;
+      const { userId } = req.params;
+      const target = store.users[userId];
+      if (!target) {
+        res.status(404).json({ error: 'User not found.' });
+        return;
+      }
+      const { enabled, bypass } = (req.body || {}) as { enabled?: boolean; bypass?: boolean };
+      target.rainBypassRequirements = Boolean(enabled ?? bypass);
+
+      await appendAdminLog({
+        adminEmail: admin.email,
+        action: target.rainBypassRequirements ? 'ENABLE_RAIN_BYPASS' : 'DISABLE_RAIN_BYPASS',
+        targetUserId: target.id,
+        targetUsername: target.username,
+        reason: target.rainBypassRequirements
+          ? 'Allowed to join Balance Rain, Wager Rain, and Coin Drops without requirements'
+          : 'Restored standard rain eligibility requirements',
+      });
+      saveNow();
+      await upsertUserDb(target);
+      notifyUserWalletUpdated(target.id);
+
+      res.json({ ok: true, rainBypassRequirements: target.rainBypassRequirements });
+    }
+  );
+
+  // Admin: Adjust user wager (add or remove qualified total wager, bonus wager requirement, or rain wager requirement)
+  const handleAdminAdjustUserWager = async (req: AuthedRequest, res: Response) => {
+    const admin = req.authUser!;
+    const { userId } = req.params;
+    const target = store.users[userId];
+    if (!target) {
+      res.status(404).json({ error: 'User not found.' });
+      return;
+    }
+
+    const { amountUsd, odd, reason, mode, wagerTarget } = (req.body || {}) as {
+      amountUsd?: number;
+      odd?: number;
+      reason?: string;
+      mode?: 'add' | 'remove';
+      wagerTarget?: 'total' | 'bonus' | 'rain';
+    };
+
+    const actionMode: 'add' | 'remove' = mode === 'remove' ? 'remove' : 'add';
+    const targetScope: 'total' | 'bonus' | 'rain' =
+      wagerTarget === 'bonus' ? 'bonus' : wagerTarget === 'rain' ? 'rain' : 'total';
+
+    const parsedAmt = Number(amountUsd);
+    if (!Number.isFinite(parsedAmt) || parsedAmt <= 0 || parsedAmt > 10_000_000) {
+      res.status(400).json({ error: 'Wager amount must be between $0.01 and $10,000,000 USD.' });
+      return;
+    }
+    const cleanAmt = Number(parsedAmt.toFixed(4));
+    const cleanOdd =
+      typeof odd === 'number' && Number.isFinite(odd) && odd >= 1.01 && odd <= 1000
+        ? Number(odd.toFixed(2))
+        : 1.5;
+    const cleanReason = (
+      reason ||
+      (actionMode === 'remove' ? 'Admin wager deduction' : 'Admin wager credit')
+    )
+      .trim()
+      .slice(0, 140);
+    const now = Date.now();
+    const updatedRaces: WagerRaceRecord[] = [];
+    let adjustedAmountUsd = cleanAmt;
+
+    if (targetScope === 'bonus') {
+      if (actionMode === 'add') {
+        addWalletWagerRequirement(target, 'bonus', cleanAmt);
+      } else {
+        const before = Math.max(0, Number(target.bonusWagerRemainingUsd || 0));
+        adjustedAmountUsd = Number(Math.min(before, cleanAmt).toFixed(4));
+        const nextRem = Math.max(0, Number((before - cleanAmt).toFixed(4)));
+        target.bonusWagerRemainingUsd = nextRem < 0.0001 ? 0 : nextRem;
+        if (target.bonusWagerRemainingUsd === 0) {
+          target.bonusWagerTargetUsd = 0;
+        }
+      }
+    } else if (targetScope === 'rain') {
+      if (actionMode === 'add') {
+        addWalletWagerRequirement(target, 'rain', cleanAmt);
+      } else {
+        const before = Math.max(0, Number(target.rainWagerRemainingUsd || 0));
+        adjustedAmountUsd = Number(Math.min(before, cleanAmt).toFixed(4));
+        const nextRem = Math.max(0, Number((before - cleanAmt).toFixed(4)));
+        target.rainWagerRemainingUsd = nextRem < 0.0001 ? 0 : nextRem;
+        if (target.rainWagerRemainingUsd === 0) {
+          target.rainWagerTargetUsd = 0;
+        }
+      }
+    } else {
+      // Qualified total wager (wagerCompletedUsd, wagerLedger, active milestones, live wager races)
+      if (actionMode === 'add') {
+        target.wagerCompletedUsd = Number(((target.wagerCompletedUsd || 0) + cleanAmt).toFixed(4));
+        if (!Array.isArray(target.wagerLedger)) target.wagerLedger = [];
+        target.wagerLedger.push({ amountUsd: cleanAmt, odd: cleanOdd, at: now });
+        if (target.wagerLedger.length > 600) {
+          target.wagerLedger = target.wagerLedger.slice(-600);
+        }
+        applyWagerProgression(target, cleanAmt, cleanOdd, now);
+      } else {
+        const beforeTotal = Math.max(0, Number(target.wagerCompletedUsd || 0));
+        adjustedAmountUsd = Number(Math.min(beforeTotal, cleanAmt).toFixed(4));
+        const nextTotal = Math.max(0, Number((beforeTotal - cleanAmt).toFixed(4)));
+        target.wagerCompletedUsd = nextTotal < 0.0001 ? 0 : nextTotal;
+
+        // Deduct from recent wagerLedger entries backwards so Wager Rain eligibility reflects removal
+        if (Array.isArray(target.wagerLedger) && target.wagerLedger.length > 0) {
+          let toTrim = cleanAmt;
+          for (let i = target.wagerLedger.length - 1; i >= 0 && toTrim > 1e-6; i--) {
+            const entry = target.wagerLedger[i];
+            if (!entry || entry.amountUsd <= 0) continue;
+            if (entry.amountUsd <= toTrim + 1e-6) {
+              toTrim -= entry.amountUsd;
+              entry.amountUsd = 0;
+            } else {
+              entry.amountUsd = Number((entry.amountUsd - toTrim).toFixed(4));
+              toTrim = 0;
+            }
+          }
+          target.wagerLedger = target.wagerLedger.filter((e) => e && e.amountUsd > 0.0001);
+        }
+
+        // Deduct from any active personal wager milestones
+        if (Array.isArray(target.wagerMilestones)) {
+          for (const ms of target.wagerMilestones) {
+            if (!ms || ms.status !== 'ACTIVE') continue;
+            ms.progressWagerUsd = Math.max(
+              0,
+              Number(((ms.progressWagerUsd || 0) - cleanAmt).toFixed(4))
+            );
+          }
+        }
+
+        // Deduct from any LIVE Wager Races
+        if (Array.isArray(store.wagerRaces)) {
+          for (const race of store.wagerRaces) {
+            if (!race || race.status !== 'LIVE' || !race.entries?.[target.id]) continue;
+            const prevEntry = race.entries[target.id];
+            const nextRaceWager = Math.max(
+              0,
+              Number(((prevEntry.wagerUsd || 0) - cleanAmt).toFixed(4))
+            );
+            if (nextRaceWager <= 0.0001) {
+              delete race.entries[target.id];
+            } else {
+              prevEntry.wagerUsd = nextRaceWager;
+              prevEntry.updatedAt = now;
+            }
+            updatedRaces.push(race);
+          }
+        }
+      }
+    }
+
+    const scopeLabel =
+      targetScope === 'bonus' ? 'BONUS_REQ' : targetScope === 'rain' ? 'RAIN_REQ' : 'TOTAL_WAGER';
+    await appendAdminLog({
+      adminEmail: admin.email,
+      action: `${actionMode === 'remove' ? 'REMOVE' : 'ADD'}_${scopeLabel}_$${cleanAmt.toFixed(2)}`,
+      targetUserId: target.id,
+      targetUsername: target.username,
+      reason:
+        targetScope === 'total' && actionMode === 'add'
+          ? `${cleanReason} (@ ${cleanOdd.toFixed(2)}x odd)`
+          : cleanReason,
+    });
+    saveNow();
+    await upsertUserDb(target);
+    for (const race of updatedRaces) {
+      await upsertWagerRaceDb(race);
+    }
+    if (updatedRaces.length > 0) {
+      broadcastWagerRaces();
+    }
+    notifyUserWalletUpdated(target.id);
+
+    res.json({
+      ok: true,
+      mode: actionMode,
+      wagerTarget: targetScope,
+      adjustedAmountUsd,
+      creditedWagerUsd: actionMode === 'add' ? adjustedAmountUsd : 0,
+      removedWagerUsd: actionMode === 'remove' ? adjustedAmountUsd : 0,
+      totalWagerCompletedUsd: Number((target.wagerCompletedUsd || 0).toFixed(4)),
+      wagerCompletedUsd: Number((target.wagerCompletedUsd || 0).toFixed(4)),
+      rainWagerRemainingUsd: Number((target.rainWagerRemainingUsd || 0).toFixed(4)),
+      bonusWagerRemainingUsd: Number((target.bonusWagerRemainingUsd || 0).toFixed(4)),
+      wagerMilestones: target.wagerMilestones || [],
+    });
+  };
+
+  router.post('/admin/users/:userId/wager', requireAdmin, handleAdminAdjustUserWager);
+  router.post('/admin/users/:userId/add-wager', requireAdmin, handleAdminAdjustUserWager);
+
+  // Admin: Assign individual Wager Milestone Bonus to a user
+  router.post(
+    '/admin/users/:userId/milestones',
+    requireAdmin,
+    async (req: AuthedRequest, res: Response) => {
+      const admin = req.authUser!;
+      const { userId } = req.params;
+      const target = store.users[userId];
+      if (!target) {
+        res.status(404).json({ error: 'User not found.' });
+        return;
+      }
+
+      const {
+        title,
+        targetWagerUsd,
+        minOdd,
+        rewardUsdt,
+        walletType,
+        wagerMultiplier,
+      } = (req.body || {}) as {
+        title?: string;
+        targetWagerUsd?: number;
+        minOdd?: number;
+        rewardUsdt?: number;
+        walletType?: 'main' | 'bonus';
+        wagerMultiplier?: number;
+      };
+
+      const cleanTitle = (title || '').trim().slice(0, 80) || 'VIP Wager Milestone';
+      const parsedTarget = Number(targetWagerUsd);
+      const parsedMinOdd = minOdd == null ? 1.2 : Number(minOdd);
+      const parsedReward = Number(rewardUsdt);
+      const cleanWallet: 'main' | 'bonus' = walletType === 'bonus' ? 'bonus' : 'main';
+      const parsedMult =
+        cleanWallet === 'bonus'
+          ? Math.max(0, Math.min(100, Number(wagerMultiplier ?? 1) || 0))
+          : 0;
+
+      if (!Number.isFinite(parsedTarget) || parsedTarget < 1 || parsedTarget > 10_000_000) {
+        res.status(400).json({ error: 'Target wager must be between $1 and $10,000,000 USD.' });
+        return;
+      }
+      if (!Number.isFinite(parsedMinOdd) || parsedMinOdd < 1.01 || parsedMinOdd > 100) {
+        res.status(400).json({ error: 'Minimum qualifying odd must be between 1.01x and 100x.' });
+        return;
+      }
+      if (!Number.isFinite(parsedReward) || parsedReward < 0.05 || parsedReward > 100_000) {
+        res.status(400).json({ error: 'Milestone reward must be between $0.05 and $100,000 USDT.' });
+        return;
+      }
+
+      if (!Array.isArray(target.wagerMilestones)) target.wagerMilestones = [];
+      if (target.wagerMilestones.length >= 40) {
+        target.wagerMilestones = target.wagerMilestones.slice(0, 39);
+      }
+
+      const milestone: UserWagerMilestone = {
+        id: `MS-${crypto.randomUUID().replace(/-/g, '').slice(0, 10).toUpperCase()}`,
+        title: cleanTitle,
+        targetWagerUsd: Number(parsedTarget.toFixed(2)),
+        progressWagerUsd: 0,
+        minOdd: Number(parsedMinOdd.toFixed(2)),
+        rewardUsdt: roundCrypto('USDT', parsedReward),
+        walletType: cleanWallet,
+        wagerMultiplier: Number(parsedMult.toFixed(2)),
+        status: 'ACTIVE',
+        createdAt: Date.now(),
+        createdBy: admin.email,
+      };
+
+      target.wagerMilestones.unshift(milestone);
+      await appendAdminLog({
+        adminEmail: admin.email,
+        action: 'CREATE_WAGER_MILESTONE',
+        targetUserId: target.id,
+        targetUsername: target.username,
+        reason: `${milestone.title}: Wager $${milestone.targetWagerUsd.toFixed(2)} @ ≥${milestone.minOdd}x -> +$${milestone.rewardUsdt.toFixed(2)} USDT (${milestone.walletType})`,
+      });
+      saveNow();
+      await upsertUserDb(target);
+      notifyUserWalletUpdated(target.id);
+
+      res.json({ milestone, wagerMilestones: target.wagerMilestones });
+    }
+  );
+
+  // Admin: Cancel/delete an individual user Wager Milestone
+  router.delete(
+    '/admin/users/:userId/milestones/:milestoneId',
+    requireAdmin,
+    async (req: AuthedRequest, res: Response) => {
+      const admin = req.authUser!;
+      const { userId, milestoneId } = req.params;
+      const target = store.users[userId];
+      if (!target) {
+        res.status(404).json({ error: 'User not found.' });
+        return;
+      }
+      if (!Array.isArray(target.wagerMilestones)) target.wagerMilestones = [];
+      const ms = target.wagerMilestones.find((m) => m.id === milestoneId);
+      if (!ms) {
+        res.status(404).json({ error: 'Milestone not found.' });
+        return;
+      }
+      if (ms.status === 'ACTIVE') {
+        ms.status = 'CANCELLED';
+      } else {
+        target.wagerMilestones = target.wagerMilestones.filter((m) => m.id !== milestoneId);
+      }
+
+      await appendAdminLog({
+        adminEmail: admin.email,
+        action: 'CANCEL_WAGER_MILESTONE',
+        targetUserId: target.id,
+        targetUsername: target.username,
+        reason: ms.title,
+      });
+      saveNow();
+      await upsertUserDb(target);
+      notifyUserWalletUpdated(target.id);
+
+      res.json({ ok: true, wagerMilestones: target.wagerMilestones });
     }
   );
 
@@ -2948,7 +3170,7 @@ export function createApiRouter() {
   router.post(
     '/admin/transactions/:txId/decision',
     requireAdmin,
-    (req: AuthedRequest, res: Response) => {
+    async (req: AuthedRequest, res: Response) => {
       const admin = req.authUser!;
       const { txId } = req.params;
       const tx = store.transactions.find((t) => t.id === txId);
@@ -3023,18 +3245,17 @@ export function createApiRouter() {
         }
       }
 
-      store.adminLogs.unshift({
-        id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+      await appendAdminLog({
         adminEmail: admin.email,
         action: `${decision.toUpperCase()}_${tx.type.toUpperCase()}`,
         targetUserId: target.id,
         targetUsername: target.username,
         reason: `${absAmount} USDT${netLabel}${cleanNote ? ` — ${cleanNote}` : ''}`,
-        createdAt: Date.now(),
       });
-      if (store.adminLogs.length > 200) store.adminLogs.length = 200;
 
       saveNow();
+      await upsertUserDb(target);
+      await upsertTransactionDb(tx);
       notifyUserWalletUpdated(target.id);
       notifyAdminWalletQueueChanged();
       notifyUserTransactionEvent(target.id, {
@@ -3056,11 +3277,19 @@ export function createApiRouter() {
         createdAt: Date.now(),
       });
 
+      if (tx.type === 'deposit' && decision === 'reject') {
+        void sendDepositRejectedEmail(target, tx);
+      } else if (tx.type === 'withdrawal' && decision === 'approve') {
+        void sendWithdrawApprovedEmail(target, tx);
+      } else if (tx.type === 'withdrawal' && decision === 'reject') {
+        void sendWithdrawRejectedEmail(target, tx);
+      }
+
       res.json({ transaction: tx });
     }
   );
 
-  router.post('/admin/config', requireAdmin, (req: AuthedRequest, res: Response) => {
+  router.post('/admin/config', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const admin = req.authUser!;
     const {
       rewardPercent,
@@ -3141,6 +3370,13 @@ export function createApiRouter() {
         store.rainConfig.wagerRainIntervalMinutes
       );
     }
+    const bodyEdges = (req.body as { gameHouseEdges?: GameHouseEdges }).gameHouseEdges;
+    if (bodyEdges && typeof bodyEdges === 'object') {
+      store.rainConfig.gameHouseEdges = sanitizeGameHouseEdges(
+        bodyEdges,
+        store.rainConfig.gameHouseEdges
+      );
+    }
 
     // Apply updated cycle & join-window timing immediately to active Balance & Wager rounds
     const now = Date.now();
@@ -3182,31 +3418,88 @@ export function createApiRouter() {
       store.nextWagerRainAt = wRound.endsAt;
     }
 
-    store.adminLogs.unshift({
-      id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+    await appendAdminLog({
       adminEmail: admin.email,
       action: 'UPDATE_RAIN_CONFIG',
       reason: `Balance: ${store.rainConfig.rewardPercent}% / ${store.rainConfig.dropIntervalMinutes}m | Wager: $${store.rainConfig.wagerRainPotUsd} pot / $${store.rainConfig.wagerRainMinWagerUsd} @ ${store.rainConfig.wagerRainMinOdd}x (${store.rainConfig.wagerRainLookbackDays}d) / ${store.rainConfig.wagerRainIntervalMinutes}m`,
-      createdAt: now,
     });
 
     saveNow();
+    await persistPlatformStateNow();
     broadcastRainState();
     res.json({ rainConfig: store.rainConfig });
   });
 
-  // Multi-Banner CRUD
-  router.post('/admin/promo-banners', requireAdmin, (req: AuthedRequest, res: Response) => {
+  // Global Site Settings & CMS (persisted in PostgreSQL platform_state)
+  router.post('/admin/site-settings', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const admin = req.authUser!;
-    const { enabled, badge, title, subtitle, ctaText, ctaTarget, accentColor } = req.body as {
-      enabled?: boolean;
-      badge?: string;
-      title?: string;
-      subtitle?: string;
-      ctaText?: string;
-      ctaTarget?: 'wallet' | 'rain' | 'games';
-      accentColor?: 'emerald' | 'amber' | 'aurora';
+    const resetDefaults = Boolean((req.body as { resetDefaults?: boolean })?.resetDefaults);
+    const nextSettings = resetDefaults
+      ? { ...DEFAULT_SITE_SETTINGS }
+      : sanitizeSiteSettings(req.body, store.rainConfig.siteSettings);
+
+    store.rainConfig.siteSettings = nextSettings;
+
+    await appendAdminLog({
+      adminEmail: admin.email,
+      action: resetDefaults ? 'RESET_SITE_SETTINGS' : 'UPDATE_SITE_SETTINGS',
+      reason: resetDefaults
+        ? 'Reset site CMS & control flags to defaults'
+        : `Site "${nextSettings.siteName}" · Maint=${nextSettings.maintenanceMode} · Reg=${nextSettings.registrationsOpen} · Dep=${nextSettings.depositsEnabled} · Wd=${nextSettings.withdrawalsEnabled}`,
+    });
+
+    saveNow();
+    markAdminSyncNeeded();
+    await persistPlatformStateNow();
+    broadcastRainState();
+    res.json({ siteSettings: nextSettings, rainConfig: store.rainConfig });
+  });
+
+  // Per-Game House Edge Control (0.1% - 25% per game)
+  router.post('/admin/game-edges', requireAdmin, async (req: AuthedRequest, res: Response) => {
+    const admin = req.authUser!;
+    const { gameHouseEdges, resetDefaults } = req.body as {
+      gameHouseEdges?: GameHouseEdges;
+      resetDefaults?: boolean;
     };
+
+    const nextEdges = resetDefaults
+      ? { ...DEFAULT_GAME_HOUSE_EDGES }
+      : sanitizeGameHouseEdges(gameHouseEdges, store.rainConfig.gameHouseEdges);
+
+    store.rainConfig.gameHouseEdges = nextEdges;
+
+    const summary = Object.entries(nextEdges)
+      .map(([g, e]) => `${g}:${e}%`)
+      .join(', ');
+
+    await appendAdminLog({
+      adminEmail: admin.email,
+      action: 'UPDATE_GAME_HOUSE_EDGE',
+      reason: resetDefaults ? 'Reset all game house edges to defaults' : `Updated house edges (${summary})`,
+    });
+
+    saveNow();
+    markAdminSyncNeeded();
+    await persistPlatformStateNow();
+    broadcastRainState();
+    res.json({ rainConfig: store.rainConfig, gameHouseEdges: nextEdges });
+  });
+
+  // Multi-Banner CRUD
+  router.post('/admin/promo-banners', requireAdmin, async (req: AuthedRequest, res: Response) => {
+    const admin = req.authUser!;
+    const { enabled, badge, title, subtitle, ctaText, ctaTarget, accentColor, notifyUsersByEmail } =
+      req.body as {
+        enabled?: boolean;
+        badge?: string;
+        title?: string;
+        subtitle?: string;
+        ctaText?: string;
+        ctaTarget?: 'wallet' | 'rain' | 'games';
+        accentColor?: 'emerald' | 'amber' | 'aurora';
+        notifyUsersByEmail?: boolean;
+      };
 
     const cleanTitle = (title || '').trim().slice(0, 120);
     const cleanSubtitle = (subtitle || '').trim().slice(0, 220);
@@ -3242,21 +3535,37 @@ export function createApiRouter() {
     };
 
     store.promoBanners.unshift(banner);
-    store.adminLogs.unshift({
-      id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+    await appendAdminLog({
       adminEmail: admin.email,
       action: 'CREATE_PROMO_BANNER',
       reason: cleanTitle,
-      createdAt: now,
     });
-    if (store.adminLogs.length > 200) store.adminLogs.length = 200;
 
     saveNow();
+    await upsertPromoBannerDb(banner);
     broadcastPromoBanners();
+
+    const settings = getSiteSettings();
+    if (banner.enabled) {
+      if (notifyUsersByEmail === true) {
+        const siteName = (settings.siteName || 'Valence').trim() || 'Valence';
+        void sendPromotionEmailBroadcast({
+          badge: banner.badge || 'PROMOTION',
+          subject: `${siteName} Promo: ${banner.title}`,
+          headline: banner.title,
+          message: banner.subtitle || `New promotion now live on ${siteName}: ${banner.title}!`,
+          ctaLabel: banner.ctaText || 'Claim Now',
+          audience: 'all',
+        });
+      } else if (notifyUsersByEmail !== false && settings.emailAutoPromoOnBanner !== false) {
+        void sendBannerPromoEmail(banner);
+      }
+    }
+
     res.json({ banner, promoBanners: store.promoBanners });
   });
 
-  router.patch('/admin/promo-banners/:bannerId', requireAdmin, (req: AuthedRequest, res: Response) => {
+  router.patch('/admin/promo-banners/:bannerId', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const admin = req.authUser!;
     const { bannerId } = req.params;
     const banner = store.promoBanners.find((b) => b.id === bannerId);
@@ -3286,21 +3595,19 @@ export function createApiRouter() {
     }
     banner.updatedAt = Date.now();
 
-    store.adminLogs.unshift({
-      id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+    await appendAdminLog({
       adminEmail: admin.email,
       action: 'UPDATE_PROMO_BANNER',
       reason: `${banner.title} (${banner.enabled ? 'Visible' : 'Hidden'})`,
-      createdAt: Date.now(),
     });
-    if (store.adminLogs.length > 200) store.adminLogs.length = 200;
 
     saveNow();
+    await upsertPromoBannerDb(banner);
     broadcastPromoBanners();
     res.json({ banner, promoBanners: store.promoBanners });
   });
 
-  router.delete('/admin/promo-banners/:bannerId', requireAdmin, (req: AuthedRequest, res: Response) => {
+  router.delete('/admin/promo-banners/:bannerId', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const admin = req.authUser!;
     const { bannerId } = req.params;
     const idx = store.promoBanners.findIndex((b) => b.id === bannerId);
@@ -3309,16 +3616,14 @@ export function createApiRouter() {
       return;
     }
     const [removed] = store.promoBanners.splice(idx, 1);
-    store.adminLogs.unshift({
-      id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+    await appendAdminLog({
       adminEmail: admin.email,
       action: 'DELETE_PROMO_BANNER',
       reason: removed.title,
-      createdAt: Date.now(),
     });
-    if (store.adminLogs.length > 200) store.adminLogs.length = 200;
 
     saveNow();
+    await deletePromoBannerDb(bannerId);
     broadcastPromoBanners();
     res.json({ ok: true, promoBanners: store.promoBanners });
   });
@@ -3326,7 +3631,7 @@ export function createApiRouter() {
   // =======================
   // ADMIN DEPOSIT CURRENCIES CRUD
   // =======================
-  router.post('/admin/deposit-currencies', requireAdmin, (req: AuthedRequest, res: Response) => {
+  router.post('/admin/deposit-currencies', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const admin = req.authUser!;
     const { symbol, name, network, address, usdRate, minDepositUsd, enabled } = req.body as {
       symbol?: string;
@@ -3399,21 +3704,19 @@ export function createApiRouter() {
     };
 
     store.depositCurrencies.push(item);
-    store.adminLogs.unshift({
-      id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+    await appendAdminLog({
       adminEmail: admin.email,
       action: 'CREATE_DEPOSIT_CURRENCY',
       reason: `${item.symbol} (${item.network}) @ $${item.usdRate} USD -> ${item.address.slice(0, 10)}...`,
-      createdAt: now,
     });
-    if (store.adminLogs.length > 200) store.adminLogs.length = 200;
 
     saveNow();
+    await upsertDepositCurrencyDb(item);
     broadcastDepositCurrencies();
     res.json({ currency: item, depositCurrencies: store.depositCurrencies });
   });
 
-  router.patch('/admin/deposit-currencies/:currencyId', requireAdmin, (req: AuthedRequest, res: Response) => {
+  router.patch('/admin/deposit-currencies/:currencyId', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const admin = req.authUser!;
     const { currencyId } = req.params;
     store.depositCurrencies = ensureDefaultDepositCurrencies(store.depositCurrencies);
@@ -3485,6 +3788,7 @@ export function createApiRouter() {
     item.updatedAt = Date.now();
 
     // Propagate updated default USDT chain address to users still on the previous global default
+    const updatedUsers: UserRecord[] = [];
     if (
       (item.id === DEFAULT_USDT_ERC20_ID || item.id === DEFAULT_USDT_BEP20_ID) &&
       item.address !== prevAddress
@@ -3496,25 +3800,27 @@ export function createApiRouter() {
           u.depositAddresses[netKey].toLowerCase() === prevAddress.toLowerCase()
         ) {
           u.depositAddresses[netKey] = item.address;
+          updatedUsers.push(u);
         }
       }
     }
 
-    store.adminLogs.unshift({
-      id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+    await appendAdminLog({
       adminEmail: admin.email,
       action: 'UPDATE_DEPOSIT_CURRENCY',
       reason: `${item.symbol} (${item.network}) ${item.enabled ? 'Visible' : 'Hidden'} @ $${item.usdRate}`,
-      createdAt: Date.now(),
     });
-    if (store.adminLogs.length > 200) store.adminLogs.length = 200;
 
     saveNow();
+    await upsertDepositCurrencyDb(item);
+    for (const u of updatedUsers) {
+      await upsertUserDb(u);
+    }
     broadcastDepositCurrencies();
     res.json({ currency: item, depositCurrencies: store.depositCurrencies });
   });
 
-  router.delete('/admin/deposit-currencies/:currencyId', requireAdmin, (req: AuthedRequest, res: Response) => {
+  router.delete('/admin/deposit-currencies/:currencyId', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const admin = req.authUser!;
     const { currencyId } = req.params;
     store.depositCurrencies = ensureDefaultDepositCurrencies(store.depositCurrencies);
@@ -3532,21 +3838,19 @@ export function createApiRouter() {
     }
 
     const [removed] = store.depositCurrencies.splice(idx, 1);
-    store.adminLogs.unshift({
-      id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+    await appendAdminLog({
       adminEmail: admin.email,
       action: 'DELETE_DEPOSIT_CURRENCY',
       reason: `${removed.symbol} (${removed.network})`,
-      createdAt: Date.now(),
     });
-    if (store.adminLogs.length > 200) store.adminLogs.length = 200;
 
     saveNow();
+    await deleteDepositCurrencyDb(currencyId);
     broadcastDepositCurrencies();
     res.json({ ok: true, depositCurrencies: store.depositCurrencies });
   });
 
-  router.post('/admin/rain/trigger', requireAdmin, (req: AuthedRequest, res: Response) => {
+  router.post('/admin/rain/trigger', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const admin = req.authUser!;
     const { windowMinutes, rainType } = (req.body || {}) as {
       windowMinutes?: number;
@@ -3560,18 +3864,17 @@ export function createApiRouter() {
     const round = isWager
       ? startWagerRainRound(true, override)
       : startRainRound(true, override);
-    store.adminLogs.unshift({
-      id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+    await appendAdminLog({
       adminEmail: admin.email,
       action: isWager ? 'TRIGGER_WAGER_RAIN_DROP' : 'TRIGGER_RAIN_DROP',
       reason: `Manual ${isWager ? 'Wager' : 'Balance'} round ${round.roundId}${override ? ` (${override}m window)` : ''}`,
-      createdAt: Date.now(),
     });
     saveNow();
+    await persistPlatformStateNow();
     res.json({ round });
   });
 
-  router.post('/admin/rain/close', requireAdmin, (req: AuthedRequest, res: Response) => {
+  router.post('/admin/rain/close', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const admin = req.authUser!;
     const { rainType } = (req.body || {}) as { rainType?: RainType };
     const isWager = rainType === 'wager';
@@ -3580,21 +3883,137 @@ export function createApiRouter() {
       res.status(400).json({ error: `No live ${isWager ? 'wager ' : ''}rain round is currently active to close.` });
       return;
     }
-    store.adminLogs.unshift({
-      id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+    await appendAdminLog({
       adminEmail: admin.email,
       action: isWager ? 'DROP_AND_CLOSE_WAGER_RAIN' : 'DROP_AND_CLOSE_RAIN',
       reason: `Settled ${closed.roundId} (${closed.claims.length} joiners paid $${closed.totalUsdDistributed.toFixed(4)} USD)`,
-      createdAt: Date.now(),
     });
     saveNow();
+    await persistPlatformStateNow();
     res.json({ round: closed });
   });
 
   // =======================
+  // ADMIN WAGER RACE MANAGEMENT
+  // =======================
+  router.post('/admin/wager-race/start', requireAdmin, async (req: AuthedRequest, res: Response) => {
+    const admin = req.authUser!;
+    const {
+      title,
+      prizePoolUsdt,
+      prizeSplits,
+      minOdd,
+      durationMinutes,
+      walletType,
+      wagerMultiplier,
+      notifyUsersByEmail,
+    } = (req.body || {}) as {
+      title?: string;
+      prizePoolUsdt?: number;
+      prizeSplits?: number[];
+      minOdd?: number;
+      durationMinutes?: number;
+      walletType?: 'main' | 'bonus';
+      wagerMultiplier?: number;
+      notifyUsersByEmail?: boolean;
+    };
+
+    const parsedPool = Number(prizePoolUsdt);
+    const parsedMinOdd = minOdd == null ? 1.2 : Number(minOdd);
+    const parsedDur = Number(durationMinutes ?? 60);
+    if (!Number.isFinite(parsedPool) || parsedPool < 1 || parsedPool > 1_000_000) {
+      res.status(400).json({ error: 'Prize pool must be between $1 and $1,000,000 USDT.' });
+      return;
+    }
+    if (!Number.isFinite(parsedMinOdd) || parsedMinOdd < 1.01 || parsedMinOdd > 100) {
+      res.status(400).json({ error: 'Minimum qualifying odd must be between 1.01x and 100x.' });
+      return;
+    }
+    if (!Number.isFinite(parsedDur) || parsedDur < 1 || parsedDur > 10080) {
+      res.status(400).json({ error: 'Race duration must be between 1 and 10,080 minutes (7 days).' });
+      return;
+    }
+
+    const race = startWagerRace({
+      title: (title || '').trim() || 'Valence Wager Race',
+      prizePoolUsdt: parsedPool,
+      prizeSplits: Array.isArray(prizeSplits) && prizeSplits.length > 0 ? prizeSplits : [50, 30, 20],
+      minOdd: parsedMinOdd,
+      durationMinutes: parsedDur,
+      walletType: walletType === 'bonus' ? 'bonus' : 'main',
+      wagerMultiplier: walletType === 'bonus' ? Math.max(0, Number(wagerMultiplier ?? 1) || 0) : 0,
+      createdBy: admin.email,
+    });
+
+    await appendAdminLog({
+      adminEmail: admin.email,
+      action: 'START_WAGER_RACE',
+      reason: `${race.title} ($${race.prizePoolUsdt.toFixed(2)} USDT · ≥${race.minOdd}x odd · ${parsedDur}m)`,
+    });
+    saveNow();
+    await upsertWagerRaceDb(race);
+
+    if (notifyUsersByEmail === true) {
+      const siteName = (getSiteSettings().siteName || 'Valence').trim() || 'Valence';
+      void sendPromotionEmailBroadcast({
+        badge: 'WAGER RACE LIVE',
+        subject: `${siteName}: ${race.title} ($${race.prizePoolUsdt.toFixed(2)} USDT Pool)`,
+        headline: `${race.title} — $${race.prizePoolUsdt.toFixed(2)} USDT Prize Pool`,
+        message: `A new Wager Race has just launched for ${parsedDur} minutes! Place bets at >= ${race.minOdd.toFixed(2)}x odds to climb the live leaderboard.`,
+        ctaLabel: 'Join Wager Race',
+        audience: 'all',
+      });
+    }
+
+    res.json({ race, wagerRaces: getWagerRaceSummaries() });
+  });
+
+  router.post(
+    '/admin/wager-race/:raceId/settle',
+    requireAdmin,
+    async (req: AuthedRequest, res: Response) => {
+      const admin = req.authUser!;
+      const race = settleWagerRace(req.params.raceId, false);
+      if (!race) {
+        res.status(404).json({ error: 'Live wager race not found or already settled.' });
+        return;
+      }
+      await appendAdminLog({
+        adminEmail: admin.email,
+        action: 'SETTLE_WAGER_RACE',
+        reason: `${race.title} ($${race.totalDistributedUsdt.toFixed(2)} USDT paid to ${race.winners.length} winners)`,
+      });
+      saveNow();
+      await upsertWagerRaceDb(race);
+      res.json({ race, wagerRaces: getWagerRaceSummaries() });
+    }
+  );
+
+  router.delete(
+    '/admin/wager-race/:raceId',
+    requireAdmin,
+    async (req: AuthedRequest, res: Response) => {
+      const admin = req.authUser!;
+      const race = settleWagerRace(req.params.raceId, true);
+      if (!race) {
+        res.status(404).json({ error: 'Live wager race not found or already closed.' });
+        return;
+      }
+      await appendAdminLog({
+        adminEmail: admin.email,
+        action: 'CANCEL_WAGER_RACE',
+        reason: race.title,
+      });
+      saveNow();
+      await upsertWagerRaceDb(race);
+      res.json({ race, wagerRaces: getWagerRaceSummaries() });
+    }
+  );
+
+  // =======================
   // ADMIN CASH CODES CRUD & SHARE
   // =======================
-  router.post('/admin/cash-codes', requireAdmin, (req: AuthedRequest, res: Response) => {
+  router.post('/admin/cash-codes', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const admin = req.authUser!;
     const {
       code,
@@ -3604,6 +4023,7 @@ export function createApiRouter() {
       note,
       expiresInHours,
       enabled,
+      notifyUsersByEmail,
     } = req.body as {
       code?: string;
       amountUsdt?: number;
@@ -3612,6 +4032,7 @@ export function createApiRouter() {
       note?: string;
       expiresInHours?: number | null;
       enabled?: boolean;
+      notifyUsersByEmail?: boolean;
     };
 
     const generated = `VAL-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
@@ -3673,20 +4094,36 @@ export function createApiRouter() {
     };
 
     store.cashCodes.unshift(record);
-    store.adminLogs.unshift({
-      id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+    await appendAdminLog({
       adminEmail: admin.email,
       action: 'CREATE_CASH_CODE',
       reason: `${record.code} ($${record.amountUsdt.toFixed(2)} USDT · ${record.wagerMultiplier > 0 ? `${record.wagerMultiplier}x wager` : 'No wager'} · max ${record.maxUses})`,
-      createdAt: now,
     });
-    if (store.adminLogs.length > 200) store.adminLogs.length = 200;
 
     saveNow();
+    await upsertCashCodeDb(record);
+
+    if (notifyUsersByEmail === true && record.enabled) {
+      const siteName = (getSiteSettings().siteName || 'Valence').trim() || 'Valence';
+      const wagerNote =
+        record.wagerMultiplier > 0
+          ? `${record.wagerMultiplier}x wager in Bonus Wallet`
+          : '0x wager — instant Main Wallet credit';
+      void sendPromotionEmailBroadcast({
+        badge: 'CASH CODE DROP',
+        subject: `${siteName}: Claim $${record.amountUsdt.toFixed(2)} USDT Cash Code (${record.code})`,
+        headline: `New $${record.amountUsdt.toFixed(2)} USDT Cash Code Dropped`,
+        message: `Use promo code ${record.code} inside your Wallet or Hourly Rain page to claim $${record.amountUsdt.toFixed(2)} USDT (${wagerNote}). Limited to ${record.maxUses} claim${record.maxUses === 1 ? '' : 's'}!${record.note ? `\n\n${record.note}` : ''}`,
+        promoCode: record.code,
+        ctaLabel: 'Redeem Cash Code',
+        audience: 'all',
+      });
+    }
+
     res.json({ cashCode: record, cashCodes: store.cashCodes });
   });
 
-  router.patch('/admin/cash-codes/:codeId', requireAdmin, (req: AuthedRequest, res: Response) => {
+  router.patch('/admin/cash-codes/:codeId', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const admin = req.authUser!;
     const { codeId } = req.params;
     if (!Array.isArray(store.cashCodes)) store.cashCodes = [];
@@ -3719,20 +4156,18 @@ export function createApiRouter() {
     }
     target.updatedAt = Date.now();
 
-    store.adminLogs.unshift({
-      id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+    await appendAdminLog({
       adminEmail: admin.email,
       action: 'UPDATE_CASH_CODE',
       reason: `${target.code} (${target.enabled ? 'Active' : 'Paused'} · $${target.amountUsdt.toFixed(2)} · ${target.wagerMultiplier}x)`,
-      createdAt: Date.now(),
     });
-    if (store.adminLogs.length > 200) store.adminLogs.length = 200;
 
     saveNow();
+    await upsertCashCodeDb(target);
     res.json({ cashCode: target, cashCodes: store.cashCodes });
   });
 
-  router.post('/admin/cash-codes/:codeId/share', requireAdmin, (req: AuthedRequest, res: Response) => {
+  router.post('/admin/cash-codes/:codeId/share', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const admin = req.authUser!;
     const { codeId } = req.params;
     if (!Array.isArray(store.cashCodes)) store.cashCodes = [];
@@ -3769,18 +4204,16 @@ export function createApiRouter() {
       createdAt: Date.now(),
     };
     broadcastChatMessage(msg);
-    store.adminLogs.unshift({
-      id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+    await appendAdminLog({
       adminEmail: admin.email,
       action: 'SHARE_CASH_CODE',
       reason: `Shared ${target.code} in public chat`,
-      createdAt: Date.now(),
     });
     saveNow();
     res.json({ ok: true, message: msg });
   });
 
-  router.delete('/admin/cash-codes/:codeId', requireAdmin, (req: AuthedRequest, res: Response) => {
+  router.delete('/admin/cash-codes/:codeId', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const admin = req.authUser!;
     const { codeId } = req.params;
     if (!Array.isArray(store.cashCodes)) store.cashCodes = [];
@@ -3790,23 +4223,21 @@ export function createApiRouter() {
       return;
     }
     const [removed] = store.cashCodes.splice(idx, 1);
-    store.adminLogs.unshift({
-      id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+    await appendAdminLog({
       adminEmail: admin.email,
       action: 'DELETE_CASH_CODE',
       reason: removed.code,
-      createdAt: Date.now(),
     });
-    if (store.adminLogs.length > 200) store.adminLogs.length = 200;
 
     saveNow();
+    await deleteCashCodeDb(codeId);
     res.json({ ok: true, cashCodes: store.cashCodes });
   });
 
   // =======================
   // ADMIN BOT USERS (Random chat + custom rain amount)
   // =======================
-  router.post('/admin/bots', requireAdmin, (req: AuthedRequest, res: Response) => {
+  router.post('/admin/bots', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const admin = req.authUser!;
     const { username, rainAmountUsd, chatEnabled, rainEnabled, customPhrases } = req.body as {
       username?: string;
@@ -3844,21 +4275,20 @@ export function createApiRouter() {
     };
 
     store.bots[bot.id] = bot;
-    store.adminLogs.unshift({
-      id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+    await appendAdminLog({
       adminEmail: admin.email,
       action: 'CREATE_BOT_USER',
       targetUsername: bot.username,
       reason: `Rain $${bot.rainAmountUsd.toFixed(2)} USD · chat=${bot.chatEnabled} · rain=${bot.rainEnabled}`,
-      createdAt: Date.now(),
     });
     saveNow();
+    await upsertBotDb(bot);
     broadcastOnlineCount();
 
     res.json({ bot });
   });
 
-  router.patch('/admin/bots/:botId', requireAdmin, (req: AuthedRequest, res: Response) => {
+  router.patch('/admin/bots/:botId', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const admin = req.authUser!;
     const { botId } = req.params;
     const bot = store.bots[botId];
@@ -3895,15 +4325,14 @@ export function createApiRouter() {
       bot.customPhrases = cleanPhrases.length > 0 ? cleanPhrases : undefined;
     }
 
-    store.adminLogs.unshift({
-      id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+    await appendAdminLog({
       adminEmail: admin.email,
       action: 'UPDATE_BOT_USER',
       targetUsername: bot.username,
       reason: `Rain $${bot.rainAmountUsd.toFixed(2)} USD · chat=${bot.chatEnabled} · rain=${bot.rainEnabled}`,
-      createdAt: Date.now(),
     });
     saveNow();
+    await upsertBotDb(bot);
     broadcastOnlineCount();
 
     res.json({ bot });
@@ -3936,7 +4365,7 @@ export function createApiRouter() {
     }
   });
 
-  router.delete('/admin/bots/:botId', requireAdmin, (req: AuthedRequest, res: Response) => {
+  router.delete('/admin/bots/:botId', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const admin = req.authUser!;
     const { botId } = req.params;
     const bot = store.bots[botId];
@@ -3945,23 +4374,42 @@ export function createApiRouter() {
       return;
     }
     delete store.bots[botId];
-    store.adminLogs.unshift({
-      id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+    await appendAdminLog({
       adminEmail: admin.email,
       action: 'DELETE_BOT_USER',
       targetUsername: bot.username,
       reason: 'Removed bot user',
-      createdAt: Date.now(),
     });
     saveNow();
+    await deleteBotDb(botId);
     broadcastOnlineCount();
     res.json({ ok: true });
   });
 
   // =======================
-  // ADMIN CHAT MODERATION (PIN / REMOVE), ADMIN TIPPING & SUPPORT INBOX
+  // ADMIN CHAT MODERATION (PIN / REMOVE / CLEAR), ADMIN TIPPING & SUPPORT INBOX
   // =======================
-  router.post('/admin/chat/:messageId/pin', requireAdmin, (req: AuthedRequest, res: Response) => {
+  router.post('/admin/chat/clear', requireAdmin, async (req: AuthedRequest, res: Response) => {
+    const admin = req.authUser!;
+    const clearedCount = store.chatMessages.length;
+    store.chatMessages = [];
+    store.pinnedChatMessageId = null;
+
+    await appendAdminLog({
+      adminEmail: admin.email,
+      action: 'CLEAR_PUBLIC_CHAT',
+      reason: `Cleared ${clearedCount} public chat messages`,
+    });
+    saveNow();
+    await clearChatMessagesDb();
+    await persistPlatformStateNow();
+
+    broadcastChatCleared();
+    broadcastChatPin(null);
+    res.json({ ok: true, clearedCount });
+  });
+
+  router.post('/admin/chat/:messageId/pin', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const admin = req.authUser!;
     const { messageId } = req.params;
     const { unpin } = (req.body || {}) as { unpin?: boolean };
@@ -3974,23 +4422,21 @@ export function createApiRouter() {
     const shouldUnpin = Boolean(unpin) || store.pinnedChatMessageId === messageId;
     store.pinnedChatMessageId = shouldUnpin ? null : messageId;
 
-    store.adminLogs.unshift({
-      id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+    await appendAdminLog({
       adminEmail: admin.email,
       action: shouldUnpin ? 'UNPIN_CHAT_MESSAGE' : 'PIN_CHAT_MESSAGE',
       targetUsername: msg?.username,
       reason: msg ? msg.text.slice(0, 90) : 'Cleared pinned message',
-      createdAt: Date.now(),
     });
-    if (store.adminLogs.length > 200) store.adminLogs.length = 200;
     saveNow();
+    await persistPlatformStateNow();
 
     const pinnedChatMessage = getPinnedChatMessage();
     broadcastChatPin(pinnedChatMessage);
     res.json({ pinnedChatMessage });
   });
 
-  router.delete('/admin/chat/:messageId', requireAdmin, (req: AuthedRequest, res: Response) => {
+  router.delete('/admin/chat/:messageId', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const admin = req.authUser!;
     const { messageId } = req.params;
     const idx = store.chatMessages.findIndex((m) => m.id === messageId);
@@ -4003,24 +4449,23 @@ export function createApiRouter() {
       store.pinnedChatMessageId = null;
     }
 
-    store.adminLogs.unshift({
-      id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+    await appendAdminLog({
       adminEmail: admin.email,
       action: 'REMOVE_CHAT_MESSAGE',
       targetUserId: removed.userId,
       targetUsername: removed.username,
       reason: removed.text.slice(0, 100),
-      createdAt: Date.now(),
     });
-    if (store.adminLogs.length > 200) store.adminLogs.length = 200;
     saveNow();
+    await deleteChatMessageDb(messageId);
+    await persistPlatformStateNow();
 
     const pinnedChatMessage = getPinnedChatMessage();
     broadcastChatRemoved(messageId, pinnedChatMessage);
     res.json({ ok: true, pinnedChatMessage });
   });
 
-  router.post('/admin/tip', requireAdmin, (req: AuthedRequest, res: Response) => {
+  router.post('/admin/tip', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const admin = req.authUser!;
     const { userId, username, amountUsdt, note } = req.body as {
       userId?: string;
@@ -4065,17 +4510,16 @@ export function createApiRouter() {
       { status: 'approved', walletType: 'main', adminNote: cleanNote || undefined }
     );
 
-    store.adminLogs.unshift({
-      id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+    await appendAdminLog({
       adminEmail: admin.email,
       action: `TIP_${cleanAmt.toFixed(2)}_USDT`,
       targetUserId: target.id,
       targetUsername: target.username,
       reason: cleanNote || 'Admin player tip',
-      createdAt: Date.now(),
     });
-    if (store.adminLogs.length > 200) store.adminLogs.length = 200;
     saveNow();
+    await upsertUserDb(target);
+    await upsertTransactionDb(tx);
 
     notifyUserWalletUpdated(target.id);
     notifyUserTransactionEvent(target.id, {
@@ -4163,6 +4607,8 @@ export function createApiRouter() {
         bonusWagerRemainingUsd: Number((u.bonusWagerRemainingUsd || 0).toFixed(4)),
         bonusWagerTargetUsd: Number((u.bonusWagerTargetUsd || 0).toFixed(4)),
         wagerCompletedUsd: Number((u.wagerCompletedUsd || 0).toFixed(4)),
+        rainBypassRequirements: Boolean(u.rainBypassRequirements),
+        wagerMilestones: Array.isArray(u.wagerMilestones) ? u.wagerMilestones.slice(0, 40) : [],
         kyc: {
           status: u.kyc.status,
           fullName: u.kyc.fullName,
@@ -4235,7 +4681,7 @@ export function createApiRouter() {
     res.json({ threads });
   });
 
-  router.post('/admin/support/:userId/reply', requireAdmin, (req: AuthedRequest, res: Response) => {
+  router.post('/admin/support/:userId/reply', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const { userId } = req.params;
     const target = store.users[userId];
     if (!target) {
@@ -4272,11 +4718,13 @@ export function createApiRouter() {
       store.supportMessages.splice(0, store.supportMessages.length - 1500);
     }
     saveNow();
+    await markSupportReadByAdminDb(target.id);
+    await upsertSupportMessageDb(msg);
     sendSupportMessageWs(target.id, msg);
     res.json({ message: msg });
   });
 
-  router.post('/admin/support/:userId/read', requireAdmin, (req: AuthedRequest, res: Response) => {
+  router.post('/admin/support/:userId/read', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const { userId } = req.params;
     let updated = false;
     for (const m of store.supportMessages || []) {
@@ -4285,14 +4733,17 @@ export function createApiRouter() {
         updated = true;
       }
     }
-    if (updated) saveNow();
+    if (updated) {
+      saveNow();
+      await markSupportReadByAdminDb(userId);
+    }
     res.json({ ok: true });
   });
 
   // =======================
   // ADMIN CHAT STUDIO (COIN DROP, TRIVIA, NOTICE POST)
   // =======================
-  router.post('/admin/chat/coindrop', requireAdmin, (req: AuthedRequest, res: Response) => {
+  router.post('/admin/chat/coindrop', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const admin = req.authUser!;
     const {
       title,
@@ -4345,15 +4796,13 @@ export function createApiRouter() {
       createdBy: admin.email,
     });
 
-    store.adminLogs.unshift({
-      id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+    await appendAdminLog({
       adminEmail: admin.email,
       action: 'CREATE_COIN_DROP',
       reason: `${drop.title} ($${drop.potUsdt.toFixed(2)} USDT · max ${drop.maxParticipants} · ${parsedDuration}m)`,
-      createdAt: Date.now(),
     });
-    if (store.adminLogs.length > 200) store.adminLogs.length = 200;
     saveNow();
+    await upsertCoinDropDb(drop);
 
     res.json({ drop });
   });
@@ -4361,27 +4810,25 @@ export function createApiRouter() {
   router.post(
     '/admin/chat/coindrop/:dropId/settle',
     requireAdmin,
-    (req: AuthedRequest, res: Response) => {
+    async (req: AuthedRequest, res: Response) => {
       const admin = req.authUser!;
       const drop = settleCoinDrop(req.params.dropId);
       if (!drop) {
         res.status(404).json({ error: 'Live coin drop not found or already settled.' });
         return;
       }
-      store.adminLogs.unshift({
-        id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+      await appendAdminLog({
         adminEmail: admin.email,
         action: 'SETTLE_COIN_DROP',
         reason: `Settled ${drop.id} (${drop.claims.length} joiners · $${drop.totalDistributedUsd.toFixed(2)} distributed)`,
-        createdAt: Date.now(),
       });
-      if (store.adminLogs.length > 200) store.adminLogs.length = 200;
       saveNow();
+      await upsertCoinDropDb(drop);
       res.json({ drop });
     }
   );
 
-  router.post('/admin/chat/trivia', requireAdmin, (req: AuthedRequest, res: Response) => {
+  router.post('/admin/chat/trivia', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const admin = req.authUser!;
     const { question, answer, hint, rewardUsdt, maxWinners, wagerMultiplier, durationMinutes } =
       req.body as {
@@ -4428,15 +4875,13 @@ export function createApiRouter() {
       createdBy: admin.email,
     });
 
-    store.adminLogs.unshift({
-      id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+    await appendAdminLog({
       adminEmail: admin.email,
       action: 'CREATE_TRIVIA_DROP',
       reason: `$${trivia.rewardUsdt.toFixed(2)} x${trivia.maxWinners}: ${trivia.question.slice(0, 60)}`,
-      createdAt: Date.now(),
     });
-    if (store.adminLogs.length > 200) store.adminLogs.length = 200;
     saveNow();
+    await upsertTriviaDropDb(trivia);
 
     res.json({ trivia });
   });
@@ -4444,27 +4889,25 @@ export function createApiRouter() {
   router.post(
     '/admin/chat/trivia/:triviaId/close',
     requireAdmin,
-    (req: AuthedRequest, res: Response) => {
+    async (req: AuthedRequest, res: Response) => {
       const admin = req.authUser!;
       const trivia = closeTriviaDrop(req.params.triviaId, false);
       if (!trivia) {
         res.status(404).json({ error: 'Live trivia round not found or already closed.' });
         return;
       }
-      store.adminLogs.unshift({
-        id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+      await appendAdminLog({
         adminEmail: admin.email,
         action: 'CLOSE_TRIVIA_DROP',
         reason: `Closed ${trivia.id} (${trivia.winners.length} winners)`,
-        createdAt: Date.now(),
       });
-      if (store.adminLogs.length > 200) store.adminLogs.length = 200;
       saveNow();
+      await upsertTriviaDropDb(trivia);
       res.json({ trivia });
     }
   );
 
-  router.post('/admin/chat/notice', requireAdmin, (req: AuthedRequest, res: Response) => {
+  router.post('/admin/chat/notice', requireAdmin, async (req: AuthedRequest, res: Response) => {
     const admin = req.authUser!;
     const { title, body, category, pinToTop, ctaLabel, ctaTarget } = req.body as {
       title?: string;
@@ -4515,19 +4958,1027 @@ export function createApiRouter() {
     if (pinToTop) {
       store.pinnedChatMessageId = msg.id;
       broadcastChatPin(msg);
+      await persistPlatformStateNow();
     }
 
-    store.adminLogs.unshift({
-      id: `adm_${crypto.randomUUID().slice(0, 12)}`,
+    await appendAdminLog({
       adminEmail: admin.email,
       action: 'POST_CHAT_NOTICE',
       reason: `[${cleanCat.toUpperCase()}] ${cleanTitle}`,
-      createdAt: now,
     });
-    if (store.adminLogs.length > 200) store.adminLogs.length = 200;
     saveNow();
 
     res.json({ message: msg, pinnedChatMessage: getPinnedChatMessage() });
+  });
+
+  // Restore & Merge Legacy Data from Firestore into Cloud SQL PostgreSQL
+  router.post('/admin/import-firestore', requireAdmin, async (req: AuthedRequest, res: Response) => {
+    const admin = req.authUser!;
+    const body = (req.body || {}) as {
+      mode?: 'merge_restore' | 'overwrite';
+      adminUsers?: Record<string, unknown>[];
+      players?: Record<string, unknown>[];
+      adminTransactions?: Record<string, unknown>[];
+      playerTransactions?: Record<string, unknown>[];
+      supportMessages?: Record<string, unknown>[];
+      recentBets?: Record<string, unknown>[];
+      chatMessages?: Record<string, unknown>[];
+      bots?: Record<string, unknown>[];
+      promoBanners?: Record<string, unknown>[];
+      depositCurrencies?: Record<string, unknown>[];
+      cashCodes?: Record<string, unknown>[];
+      platformConfig?: Record<string, unknown> | null;
+      rainState?: Record<string, unknown> | null;
+    };
+
+    const mode: 'merge_restore' | 'overwrite' =
+      body.mode === 'overwrite' ? 'overwrite' : 'merge_restore';
+
+    const safeJsonParse = <T>(raw: unknown, fallback: T): T => {
+      if (typeof raw !== 'string' || !raw.trim()) return fallback;
+      try {
+        return JSON.parse(raw) as T;
+      } catch {
+        return fallback;
+      }
+    };
+
+    const safeNum = (v: unknown, def = 0): number => {
+      const n = Number(v);
+      return Number.isFinite(n) ? n : def;
+    };
+
+    const rawAdminUsers = Array.isArray(body.adminUsers) ? body.adminUsers : [];
+    const rawPlayers = Array.isArray(body.players) ? body.players : [];
+
+    // Combine /admin_users and /players keyed by emailLower (or doc id fallback)
+    interface CombinedLegacyUser {
+      idCandidates: string[];
+      firebaseUid?: string;
+      email: string;
+      username: string;
+      authMethod: 'local' | 'google';
+      passwordHash?: string;
+      browserRestoreHash?: string;
+      avatarUrl?: string;
+      isAdmin: boolean;
+      suspended: boolean;
+      suspensionReason?: string;
+      balanceUsdt: number;
+      rainBalanceUsdt: number;
+      bonusBalanceUsdt: number;
+      erc20Address?: string;
+      bep20Address?: string;
+      totalDepositedUsd: number;
+      hasDeposited: boolean;
+      rainWagerRemainingUsd: number;
+      rainWagerTargetUsd: number;
+      bonusWagerRemainingUsd: number;
+      bonusWagerTargetUsd: number;
+      wagerCompletedUsd: number;
+      wagerLedger: WagerLedgerEntry[];
+      wagerMilestones: UserWagerMilestone[];
+      rainBypassRequirements: boolean;
+      clientSeed?: string;
+      nonce: number;
+      kycStatus: KycStatus;
+      twoFactorEnabled: boolean;
+      theme: 'dark' | 'light';
+      createdAtMs: number;
+      updatedAtMs: number;
+    }
+
+    const combinedByEmail = new Map<string, CombinedLegacyUser>();
+
+    const ingestRawUser = (raw: Record<string, unknown>, source: 'admin_users' | 'players') => {
+      const emailRaw = typeof raw.email === 'string' ? raw.email.trim().toLowerCase() : '';
+      const docId = typeof raw._docId === 'string' ? raw._docId.trim() : '';
+      const recId = typeof raw.id === 'string' ? raw.id.trim() : '';
+      const uid =
+        typeof raw.firebaseUid === 'string' && raw.firebaseUid.trim()
+          ? raw.firebaseUid.trim()
+          : typeof raw.uid === 'string' && raw.uid.trim()
+            ? raw.uid.trim()
+            : source === 'players' && docId
+              ? docId
+              : '';
+      if (!emailRaw) return;
+
+      const parsedLedger = Array.isArray(raw.wagerLedger)
+        ? (raw.wagerLedger as WagerLedgerEntry[])
+        : safeJsonParse<WagerLedgerEntry[]>(raw.wagerLedgerJson, []);
+      const parsedMilestones = Array.isArray(raw.wagerMilestones)
+        ? (raw.wagerMilestones as UserWagerMilestone[])
+        : safeJsonParse<UserWagerMilestone[]>(raw.wagerMilestonesJson, []);
+
+      const prev = combinedByEmail.get(emailRaw);
+      const idCandidates = Array.from(
+        new Set([...(prev?.idCandidates || []), recId, uid, docId].filter(Boolean))
+      );
+
+      const balMain = safeNum(raw.balanceUsdt, 0);
+      const balRain = safeNum(raw.rainBalanceUsdt, 0);
+      const balBonus = safeNum(raw.bonusBalanceUsdt, 0);
+      const totalDep = safeNum(raw.totalDepositedUsd, 0);
+      const wagerDone = safeNum(raw.wagerCompletedUsd, 0);
+      const rawUpdated = safeNum(raw.updatedAtMs, safeNum(raw.updatedAt, 0));
+      const rawCreated = safeNum(raw.createdAtMs, safeNum(raw.createdAt, Date.now()));
+
+      const kycRaw = raw.kycStatus;
+      const kycStatus: KycStatus =
+        kycRaw === 'verified' || kycRaw === 'rejected' ? kycRaw : prev?.kycStatus || 'unverified';
+
+      const next: CombinedLegacyUser = {
+        idCandidates,
+        firebaseUid: uid || prev?.firebaseUid,
+        email: emailRaw,
+        username:
+          typeof raw.username === 'string' && raw.username.trim()
+            ? raw.username.trim()
+            : prev?.username || emailRaw.split('@')[0] || 'player',
+        authMethod:
+          raw.authMethod === 'google' || prev?.authMethod === 'google' ? 'google' : 'local',
+        passwordHash:
+          typeof raw.passwordHash === 'string' && raw.passwordHash
+            ? raw.passwordHash
+            : prev?.passwordHash,
+        browserRestoreHash:
+          typeof raw.browserRestoreHash === 'string' && raw.browserRestoreHash
+            ? raw.browserRestoreHash
+            : prev?.browserRestoreHash,
+        avatarUrl:
+          typeof raw.avatarUrl === 'string' && raw.avatarUrl
+            ? raw.avatarUrl
+            : prev?.avatarUrl,
+        isAdmin: emailRaw === ADMIN_EMAIL,
+        suspended:
+          typeof raw.suspended === 'boolean' ? raw.suspended : prev?.suspended ?? false,
+        suspensionReason:
+          typeof raw.suspensionReason === 'string'
+            ? raw.suspensionReason
+            : prev?.suspensionReason,
+        balanceUsdt: Math.max(prev?.balanceUsdt ?? 0, balMain),
+        rainBalanceUsdt: Math.max(prev?.rainBalanceUsdt ?? 0, balRain),
+        bonusBalanceUsdt: Math.max(prev?.bonusBalanceUsdt ?? 0, balBonus),
+        erc20Address:
+          typeof raw.erc20Address === 'string' && raw.erc20Address.length >= 10
+            ? raw.erc20Address
+            : prev?.erc20Address,
+        bep20Address:
+          typeof raw.bep20Address === 'string' && raw.bep20Address.length >= 10
+            ? raw.bep20Address
+            : prev?.bep20Address,
+        totalDepositedUsd: Math.max(prev?.totalDepositedUsd ?? 0, totalDep),
+        hasDeposited: Boolean(raw.hasDeposited || prev?.hasDeposited || totalDep > 0),
+        rainWagerRemainingUsd:
+          rawUpdated >= (prev?.updatedAtMs ?? 0)
+            ? safeNum(raw.rainWagerRemainingUsd, prev?.rainWagerRemainingUsd ?? 0)
+            : prev?.rainWagerRemainingUsd ?? 0,
+        rainWagerTargetUsd: Math.max(
+          prev?.rainWagerTargetUsd ?? 0,
+          safeNum(raw.rainWagerTargetUsd, 0)
+        ),
+        bonusWagerRemainingUsd:
+          rawUpdated >= (prev?.updatedAtMs ?? 0)
+            ? safeNum(raw.bonusWagerRemainingUsd, prev?.bonusWagerRemainingUsd ?? 0)
+            : prev?.bonusWagerRemainingUsd ?? 0,
+        bonusWagerTargetUsd: Math.max(
+          prev?.bonusWagerTargetUsd ?? 0,
+          safeNum(raw.bonusWagerTargetUsd, 0)
+        ),
+        wagerCompletedUsd: Math.max(prev?.wagerCompletedUsd ?? 0, wagerDone),
+        wagerLedger:
+          parsedLedger.length >= (prev?.wagerLedger?.length || 0)
+            ? parsedLedger.slice(-600)
+            : prev?.wagerLedger || [],
+        wagerMilestones:
+          parsedMilestones.length >= (prev?.wagerMilestones?.length || 0)
+            ? parsedMilestones.slice(0, 40)
+            : prev?.wagerMilestones || [],
+        rainBypassRequirements: Boolean(raw.rainBypassRequirements || prev?.rainBypassRequirements),
+        clientSeed:
+          typeof raw.clientSeed === 'string' && raw.clientSeed.trim()
+            ? raw.clientSeed.trim()
+            : prev?.clientSeed,
+        nonce: Math.max(prev?.nonce ?? 0, Math.trunc(safeNum(raw.nonce, 0))),
+        kycStatus,
+        twoFactorEnabled: Boolean(raw.twoFactorEnabled || prev?.twoFactorEnabled),
+        theme:
+          raw.theme === 'light' || prev?.theme === 'light' ? 'light' : 'dark',
+        createdAtMs: Math.min(prev?.createdAtMs ?? rawCreated, rawCreated),
+        updatedAtMs: Math.max(prev?.updatedAtMs ?? 0, rawUpdated),
+      };
+
+      combinedByEmail.set(emailRaw, next);
+    };
+
+    for (const r of rawAdminUsers) ingestRawUser(r, 'admin_users');
+    for (const r of rawPlayers) ingestRawUser(r, 'players');
+
+    const idRemap = new Map<string, string>();
+    let createdUsers = 0;
+    let restoredUsers = 0;
+
+    const ensureUniqueUsername = (desired: string, currentUserId?: string): string => {
+      const clean = desired.replace(/[^a-zA-Z0-9_]/g, '').slice(0, 20) || 'player';
+      const base = clean.length >= 3 ? clean : `${clean}123`.slice(0, 20);
+      const owner = store.usernameIndex[base.toLowerCase()];
+      if (!owner || owner === currentUserId) return base;
+      for (let i = 1; i <= 50; i++) {
+        const candidate = `${base.slice(0, 16)}_${i}`;
+        const cOwner = store.usernameIndex[candidate.toLowerCase()];
+        if (!cOwner || cOwner === currentUserId) return candidate;
+      }
+      return `usr_${crypto.randomBytes(3).toString('hex')}`;
+    };
+
+    const firebaseUidInUse = (uid: string, ignoreUserId?: string): boolean => {
+      return Object.values(store.users).some(
+        (u) => u.firebaseUid === uid && u.id !== ignoreUserId
+      );
+    };
+
+    for (const leg of combinedByEmail.values()) {
+      const existingByEmailId = store.emailIndex[leg.email];
+      const existingByUid = leg.firebaseUid
+        ? Object.values(store.users).find((u) => u.firebaseUid === leg.firebaseUid)?.id
+        : undefined;
+      const existingById = leg.idCandidates.find((cid) => Boolean(store.users[cid]));
+      const existingId = existingByEmailId || existingByUid || existingById;
+      const existing = existingId ? store.users[existingId] : undefined;
+
+      if (existing) {
+        for (const cid of leg.idCandidates) {
+          idRemap.set(cid, existing.id);
+        }
+        idRemap.set(existing.id, existing.id);
+
+        const isEmptyPgRow =
+          (existing.totalDepositedUsd || 0) === 0 &&
+          (existing.wagerCompletedUsd || 0) === 0 &&
+          (existing.balances?.USDT || 0) === 0 &&
+          (existing.rainBalanceUsdt || 0) === 0 &&
+          (existing.bonusBalanceUsdt || 0) === 0;
+
+        if (mode === 'overwrite' || isEmptyPgRow) {
+          const prevUsernameLower = existing.username.toLowerCase();
+          const nextUsername = ensureUniqueUsername(leg.username, existing.id);
+          if (nextUsername.toLowerCase() !== prevUsernameLower) {
+            delete store.usernameIndex[prevUsernameLower];
+            existing.username = nextUsername;
+            store.usernameIndex[nextUsername.toLowerCase()] = existing.id;
+          }
+
+          if (leg.firebaseUid && !firebaseUidInUse(leg.firebaseUid, existing.id)) {
+            existing.firebaseUid = leg.firebaseUid;
+          }
+          if (leg.avatarUrl) existing.avatarUrl = leg.avatarUrl;
+          if (leg.passwordHash && !existing.passwordHash) existing.passwordHash = leg.passwordHash;
+          if (leg.browserRestoreHash && !existing.browserRestoreHash) {
+            existing.browserRestoreHash = leg.browserRestoreHash;
+          }
+          existing.isAdmin = existing.email.toLowerCase() === ADMIN_EMAIL;
+          existing.suspended = leg.suspended;
+          existing.suspensionReason = leg.suspensionReason;
+          existing.balances = { USDT: roundCrypto('USDT', leg.balanceUsdt) };
+          existing.rainBalanceUsdt = roundCrypto('USDT', leg.rainBalanceUsdt);
+          existing.bonusBalanceUsdt = roundCrypto('USDT', leg.bonusBalanceUsdt);
+          if (leg.erc20Address || leg.bep20Address) {
+            existing.depositAddresses = {
+              ERC20: leg.erc20Address || existing.depositAddresses.ERC20,
+              BEP20: leg.bep20Address || existing.depositAddresses.BEP20,
+            };
+          }
+          existing.totalDepositedUsd = leg.totalDepositedUsd;
+          existing.hasDeposited = leg.hasDeposited;
+          existing.rainWagerRemainingUsd = leg.rainWagerRemainingUsd;
+          existing.rainWagerTargetUsd = leg.rainWagerTargetUsd;
+          existing.bonusWagerRemainingUsd = leg.bonusWagerRemainingUsd;
+          existing.bonusWagerTargetUsd = leg.bonusWagerTargetUsd;
+          existing.wagerCompletedUsd = leg.wagerCompletedUsd;
+          existing.wagerLedger = leg.wagerLedger;
+          existing.wagerMilestones = leg.wagerMilestones;
+          existing.rainBypassRequirements = leg.rainBypassRequirements;
+          existing.kyc = {
+            ...existing.kyc,
+            status: leg.kycStatus,
+          };
+          existing.twoFactor = {
+            ...existing.twoFactor,
+            enabled: existing.twoFactor.enabled || leg.twoFactorEnabled,
+          };
+          if (leg.clientSeed) existing.fairness.clientSeed = leg.clientSeed;
+          if (leg.nonce > (existing.fairness.nonce || 0)) existing.fairness.nonce = leg.nonce;
+          existing.theme = leg.theme;
+          if (leg.createdAtMs > 0 && leg.createdAtMs < existing.createdAt) {
+            existing.createdAt = leg.createdAtMs;
+          }
+          existing.lastActiveAt = Math.max(existing.lastActiveAt, leg.updatedAtMs || Date.now());
+          await upsertUserDb(existing);
+          restoredUsers += 1;
+        }
+      } else {
+        const preferredId = leg.idCandidates.find(
+          (c) => c.startsWith('usr_') && !store.users[c]
+        );
+        const newId = preferredId || `usr_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+        const uniqueUsername = ensureUniqueUsername(leg.username);
+        const serverSeed = generateServerSeed();
+        const addrs =
+          leg.erc20Address && leg.bep20Address
+            ? { ERC20: leg.erc20Address, BEP20: leg.bep20Address }
+            : generateDepositAddresses(newId);
+
+        const newUser: UserRecord = {
+          id: newId,
+          username: uniqueUsername,
+          avatarUrl: leg.avatarUrl,
+          email: leg.email,
+          authMethod: leg.authMethod,
+          firebaseUid:
+            leg.firebaseUid && !firebaseUidInUse(leg.firebaseUid) ? leg.firebaseUid : undefined,
+          passwordHash: leg.passwordHash,
+          browserRestoreHash: leg.browserRestoreHash,
+          isAdmin: leg.email === ADMIN_EMAIL,
+          suspended: leg.suspended,
+          suspensionReason: leg.suspensionReason,
+          balances: { USDT: roundCrypto('USDT', leg.balanceUsdt) },
+          rainBalanceUsdt: roundCrypto('USDT', leg.rainBalanceUsdt),
+          bonusBalanceUsdt: roundCrypto('USDT', leg.bonusBalanceUsdt),
+          depositAddresses: addrs,
+          totalDepositedUsd: leg.totalDepositedUsd,
+          hasDeposited: leg.hasDeposited,
+          depositWagerRemainingUsd: 0,
+          rainWagerRemainingUsd: leg.rainWagerRemainingUsd,
+          rainWagerTargetUsd: leg.rainWagerTargetUsd,
+          bonusWagerRemainingUsd: leg.bonusWagerRemainingUsd,
+          bonusWagerTargetUsd: leg.bonusWagerTargetUsd,
+          wagerCompletedUsd: leg.wagerCompletedUsd,
+          wagerLedger: leg.wagerLedger,
+          rainBypassRequirements: leg.rainBypassRequirements,
+          wagerMilestones: leg.wagerMilestones,
+          kyc: { status: leg.kycStatus },
+          twoFactor: {
+            enabled: leg.twoFactorEnabled,
+            recoveryCodeHashes: [],
+          },
+          fairness: {
+            serverSeed,
+            serverSeedHash: sha256Hex(serverSeed),
+            clientSeed: leg.clientSeed || generateClientSeed(),
+            nonce: leg.nonce,
+            history: [],
+          },
+          theme: leg.theme,
+          createdAt: leg.createdAtMs || Date.now(),
+          lastActiveAt: leg.updatedAtMs || leg.createdAtMs || Date.now(),
+        };
+
+        store.users[newId] = newUser;
+        store.emailIndex[newUser.email] = newId;
+        store.usernameIndex[newUser.username.toLowerCase()] = newId;
+        for (const cid of leg.idCandidates) {
+          idRemap.set(cid, newId);
+        }
+        idRemap.set(newId, newId);
+        await upsertUserDb(newUser);
+        createdUsers += 1;
+      }
+    }
+
+    // 2. Transactions (/admin_transactions + /players/{uid}/transactions)
+    const rawTxs = [
+      ...(Array.isArray(body.adminTransactions) ? body.adminTransactions : []),
+      ...(Array.isArray(body.playerTransactions) ? body.playerTransactions : []),
+    ];
+    const txById = new Map<string, TransactionRecord>();
+    for (const t of rawTxs) {
+      const txId = String(t.id || t._docId || '').trim();
+      const rawUid = String(t.userId || t._parentUid || t.playerId || '').trim();
+      const mappedUid = idRemap.get(rawUid) || (store.users[rawUid] ? rawUid : '');
+      if (!txId || !mappedUid || !store.users[mappedUid]) continue;
+
+      const statusVal = t.status;
+      const status: TransactionStatus | undefined =
+        statusVal === 'pending' || statusVal === 'approved' || statusVal === 'rejected'
+          ? statusVal
+          : undefined;
+      const walletVal = t.walletType;
+      const walletType: WalletType | undefined =
+        walletVal === 'main' || walletVal === 'rain' || walletVal === 'bonus'
+          ? walletVal
+          : undefined;
+
+      txById.set(txId, {
+        id: txId,
+        userId: mappedUid,
+        type: (typeof t.type === 'string' ? t.type : 'deposit') as TransactionRecord['type'],
+        currency: 'USDT',
+        network: typeof t.network === 'string' ? t.network : undefined,
+        walletType,
+        amount: safeNum(t.amount, 0),
+        usdValue: safeNum(t.usdValue, Math.abs(safeNum(t.amount, 0))),
+        details: typeof t.details === 'string' ? t.details.slice(0, 500) : '',
+        status,
+        address: typeof t.address === 'string' ? t.address : undefined,
+        txHash: typeof t.txHash === 'string' ? t.txHash : undefined,
+        reviewedAt: typeof t.reviewedAtMs === 'number' ? t.reviewedAtMs : undefined,
+        reviewedBy: typeof t.reviewedBy === 'string' ? t.reviewedBy : undefined,
+        adminNote: typeof t.adminNote === 'string' ? t.adminNote : undefined,
+        createdAt: safeNum(t.createdAtMs, Date.now()),
+      });
+    }
+
+    let importedTxs = 0;
+    const existingTxIds = new Set(store.transactions.map((x) => x.id));
+    for (const tx of txById.values()) {
+      if (!existingTxIds.has(tx.id) || mode === 'overwrite') {
+        await upsertTransactionDb(tx);
+        if (!existingTxIds.has(tx.id)) {
+          store.transactions.push(tx);
+          existingTxIds.add(tx.id);
+        } else {
+          const idx = store.transactions.findIndex((x) => x.id === tx.id);
+          if (idx >= 0) store.transactions[idx] = tx;
+        }
+        importedTxs += 1;
+      }
+    }
+    store.transactions.sort((a, b) => b.createdAt - a.createdAt);
+
+    // 3. Recent Bets
+    const rawBets = Array.isArray(body.recentBets) ? body.recentBets : [];
+    const existingBetIds = new Set(store.bets.map((b) => b.id));
+    let importedBets = 0;
+    for (const b of rawBets) {
+      const betId = String(b.id || b._docId || '').trim();
+      const rawUid = String(b.userId || '').trim();
+      const mappedUid = idRemap.get(rawUid) || (store.users[rawUid] ? rawUid : '');
+      if (!betId || !mappedUid || !store.users[mappedUid]) continue;
+
+      const gameData =
+        b.gameData && typeof b.gameData === 'object'
+          ? (b.gameData as Record<string, unknown>)
+          : safeJsonParse<Record<string, unknown>>(b.gameDataJson, {});
+
+      const bet: BetRecord = {
+        id: betId,
+        userId: mappedUid,
+        username:
+          typeof b.username === 'string' && b.username.trim()
+            ? b.username.trim()
+            : store.users[mappedUid].username,
+        avatarUrl: typeof b.avatarUrl === 'string' ? b.avatarUrl : store.users[mappedUid].avatarUrl,
+        game: (typeof b.game === 'string' ? b.game : 'dice') as GameType,
+        currency: 'USDT',
+        walletType:
+          b.walletType === 'rain' || b.walletType === 'bonus' ? b.walletType : 'main',
+        betAmount: safeNum(b.betAmount, 0),
+        betUsd: safeNum(b.betUsd, safeNum(b.betAmount, 0)),
+        multiplier: safeNum(b.multiplier, 0),
+        payoutAmount: safeNum(b.payoutAmount, 0),
+        payoutUsd: safeNum(b.payoutUsd, safeNum(b.payoutAmount, 0)),
+        profitAmount: safeNum(b.profitAmount, 0),
+        won: Boolean(b.won),
+        summary: typeof b.summary === 'string' ? b.summary : '',
+        serverSeedHash: typeof b.serverSeedHash === 'string' ? b.serverSeedHash : '',
+        serverSeedRevealed:
+          typeof b.serverSeedRevealed === 'string' ? b.serverSeedRevealed : undefined,
+        clientSeed: typeof b.clientSeed === 'string' ? b.clientSeed : '',
+        nonce: Math.trunc(safeNum(b.nonce, 0)),
+        gameData,
+        createdAt: safeNum(b.createdAtMs, Date.now()),
+      };
+
+      if (!existingBetIds.has(bet.id) || mode === 'overwrite') {
+        await upsertBetDb(bet);
+        if (!existingBetIds.has(bet.id)) {
+          store.bets.push(bet);
+          existingBetIds.add(bet.id);
+        }
+        importedBets += 1;
+      }
+    }
+    store.bets.sort((a, b) => b.createdAt - a.createdAt);
+    if (store.bets.length > 200) store.bets = store.bets.slice(0, 200);
+
+    // 4. Support Messages
+    const rawSupport = Array.isArray(body.supportMessages) ? body.supportMessages : [];
+    const existingSupIds = new Set(store.supportMessages.map((m) => m.id));
+    let importedSupport = 0;
+    for (const m of rawSupport) {
+      const msgId = String(m.id || m._docId || '').trim();
+      const rawUid = String(m.userId || m._parentUid || m.playerId || '').trim();
+      const mappedUid = idRemap.get(rawUid) || (store.users[rawUid] ? rawUid : rawUid);
+      if (!msgId || !mappedUid) continue;
+      const msg: SupportMessage = {
+        id: msgId,
+        userId: mappedUid,
+        username:
+          typeof m.username === 'string' && m.username.trim()
+            ? m.username.trim()
+            : store.users[mappedUid]?.username || 'Player',
+        avatarUrl: typeof m.avatarUrl === 'string' ? m.avatarUrl : undefined,
+        senderRole: m.senderRole === 'admin' ? 'admin' : 'user',
+        senderName:
+          typeof m.senderName === 'string' && m.senderName.trim() ? m.senderName.trim() : 'Player',
+        text: typeof m.text === 'string' ? m.text : '',
+        readByAdmin: Boolean(m.readByAdmin),
+        readByUser: Boolean(m.readByUser),
+        createdAt: safeNum(m.createdAtMs, Date.now()),
+      };
+      if (!msg.text) continue;
+      if (!existingSupIds.has(msg.id) || mode === 'overwrite') {
+        await upsertSupportMessageDb(msg);
+        if (!existingSupIds.has(msg.id)) {
+          store.supportMessages.push(msg);
+          existingSupIds.add(msg.id);
+        }
+        importedSupport += 1;
+      }
+    }
+    store.supportMessages.sort((a, b) => a.createdAt - b.createdAt);
+
+    // 5. Chat Messages
+    const rawChat = Array.isArray(body.chatMessages) ? body.chatMessages : [];
+    const existingChatIds = new Set(store.chatMessages.map((m) => m.id));
+    let importedChat = 0;
+    for (const m of rawChat) {
+      const msgId = String(m.id || m._docId || '').trim();
+      const rawUid = String(m.userId || '').trim();
+      const mappedUid = idRemap.get(rawUid) || rawUid || 'system';
+      if (!msgId || typeof m.text !== 'string' || !m.text.trim()) continue;
+      const meta =
+        m.meta && typeof m.meta === 'object'
+          ? (m.meta as Record<string, unknown>)
+          : safeJsonParse<Record<string, unknown> | undefined>(m.metaJson, undefined);
+      const chatMsg: ChatMessage = {
+        id: msgId,
+        userId: mappedUid,
+        username: typeof m.username === 'string' && m.username.trim() ? m.username.trim() : 'Player',
+        avatarUrl: typeof m.avatarUrl === 'string' ? m.avatarUrl : undefined,
+        isAdmin: Boolean(m.isAdmin),
+        type: (typeof m.type === 'string' ? m.type : 'user') as ChatMessage['type'],
+        text: m.text.trim().slice(0, 600),
+        meta,
+        createdAt: safeNum(m.createdAtMs, Date.now()),
+      };
+      if (!existingChatIds.has(chatMsg.id)) {
+        await upsertChatMessageDb(chatMsg);
+        store.chatMessages.push(chatMsg);
+        existingChatIds.add(chatMsg.id);
+        importedChat += 1;
+      }
+    }
+    store.chatMessages.sort((a, b) => a.createdAt - b.createdAt);
+    if (store.chatMessages.length > 200) {
+      store.chatMessages = store.chatMessages.slice(-200);
+    }
+
+    // 6. Bots
+    const rawBots = Array.isArray(body.bots) ? body.bots : [];
+    let importedBots = 0;
+    for (const b of rawBots) {
+      const botId = String(b.id || b._docId || '').trim();
+      const username = typeof b.username === 'string' ? b.username.trim() : '';
+      if (!botId || !username) continue;
+      const bot: BotUserRecord = {
+        id: botId,
+        username,
+        avatarUrl: typeof b.avatarUrl === 'string' ? b.avatarUrl : pickRandomBotAvatar(),
+        rainAmountUsd: safeNum(b.rainAmountUsd, 0),
+        chatEnabled: b.chatEnabled !== false,
+        rainEnabled: b.rainEnabled !== false,
+        customPhrases: Array.isArray(b.customPhrases)
+          ? b.customPhrases.filter((p): p is string => typeof p === 'string')
+          : undefined,
+        createdAt: safeNum(b.createdAtMs, Date.now()),
+      };
+      if (!store.bots[bot.id] || mode === 'overwrite') {
+        store.bots[bot.id] = bot;
+        await upsertBotDb(bot);
+        importedBots += 1;
+      }
+    }
+
+    // 7. Promo Banners
+    const rawBanners = Array.isArray(body.promoBanners) ? body.promoBanners : [];
+    let importedBanners = 0;
+    for (const b of rawBanners) {
+      const id = String(b.id || b._docId || '').trim();
+      const title = typeof b.title === 'string' ? b.title.trim() : '';
+      if (!id || !title) continue;
+      const banner: PromoBannerConfig = {
+        id,
+        enabled: b.enabled !== false,
+        badge: typeof b.badge === 'string' ? b.badge : 'PROMO',
+        title,
+        subtitle: typeof b.subtitle === 'string' ? b.subtitle : '',
+        ctaText: typeof b.ctaText === 'string' ? b.ctaText : 'Deposit Now',
+        ctaTarget:
+          b.ctaTarget === 'rain' || b.ctaTarget === 'games' ? b.ctaTarget : 'wallet',
+        accentColor:
+          b.accentColor === 'amber'
+            ? 'amber'
+            : b.accentColor === 'aurora'
+              ? 'aurora'
+              : 'emerald',
+        createdAt: safeNum(b.createdAtMs, Date.now()),
+        updatedAt: Date.now(),
+      };
+      const idx = store.promoBanners.findIndex((x) => x.id === id);
+      if (idx === -1 || mode === 'overwrite') {
+        await upsertPromoBannerDb(banner);
+        if (idx === -1) store.promoBanners.push(banner);
+        else store.promoBanners[idx] = banner;
+        importedBanners += 1;
+      }
+    }
+
+    // 8. Deposit Currencies
+    const rawCurs = Array.isArray(body.depositCurrencies) ? body.depositCurrencies : [];
+    let importedCurrencies = 0;
+    for (const c of rawCurs) {
+      const id = String(c.id || c._docId || '').trim();
+      const symbol = typeof c.symbol === 'string' ? c.symbol.trim().toUpperCase() : '';
+      const address = typeof c.address === 'string' ? c.address.trim() : '';
+      if (!id || !symbol || address.length < 10) continue;
+      const cur: DepositCurrencyConfig = {
+        id,
+        symbol,
+        name: typeof c.name === 'string' && c.name.trim() ? c.name.trim() : symbol,
+        network: typeof c.network === 'string' && c.network.trim() ? c.network.trim() : 'ERC20',
+        address,
+        usdRate: Math.max(0.0001, safeNum(c.usdRate, 1)),
+        minDepositUsd: Math.max(0.1, safeNum(c.minDepositUsd, 1)),
+        enabled: c.enabled !== false,
+        isDefault: Boolean(c.isDefault),
+        createdAt: safeNum(c.createdAtMs, Date.now()),
+        updatedAt: Date.now(),
+      };
+      const idx = store.depositCurrencies.findIndex((x) => x.id === id);
+      if (idx === -1 || mode === 'overwrite') {
+        await upsertDepositCurrencyDb(cur);
+        if (idx === -1) store.depositCurrencies.push(cur);
+        else store.depositCurrencies[idx] = cur;
+        importedCurrencies += 1;
+      }
+    }
+    store.depositCurrencies = ensureDefaultDepositCurrencies(store.depositCurrencies);
+
+    // 9. Cash Codes
+    const rawCodes = Array.isArray(body.cashCodes) ? body.cashCodes : [];
+    let importedCashCodes = 0;
+    for (const cc of rawCodes) {
+      const rawId = String(cc.id || cc._docId || '').trim();
+      const codeStr = typeof cc.code === 'string' ? cc.code.trim().toUpperCase() : '';
+      if (!rawId || !codeStr) continue;
+      const existingByCode = store.cashCodes.find((x) => x.code.toUpperCase() === codeStr);
+      const targetId = existingByCode ? existingByCode.id : rawId;
+      const parsedClaims = Array.isArray(cc.claims)
+        ? (cc.claims as CashCodeClaim[])
+        : safeJsonParse<CashCodeClaim[]>(cc.claimsJson, []);
+      const remappedClaims = parsedClaims.map((cl) => ({
+        ...cl,
+        userId: idRemap.get(cl.userId) || cl.userId,
+      }));
+      const codeRec: CashCodeRecord = {
+        id: targetId,
+        code: codeStr,
+        amountUsdt: safeNum(cc.amountUsdt, 1),
+        maxUses: Math.max(1, Math.trunc(safeNum(cc.maxUses, 1))),
+        wagerMultiplier: Math.max(0, safeNum(cc.wagerMultiplier, 0)),
+        note: typeof cc.note === 'string' ? cc.note : undefined,
+        enabled: cc.enabled !== false,
+        expiresAt: typeof cc.expiresAtMs === 'number' ? cc.expiresAtMs : null,
+        claims: remappedClaims,
+        createdAt: safeNum(cc.createdAtMs, Date.now()),
+        updatedAt: Date.now(),
+      };
+      if (!existingByCode || mode === 'overwrite') {
+        await upsertCashCodeDb(codeRec);
+        const idx = store.cashCodes.findIndex((x) => x.id === targetId);
+        if (idx === -1) store.cashCodes.unshift(codeRec);
+        else store.cashCodes[idx] = codeRec;
+        importedCashCodes += 1;
+      }
+    }
+
+    // 10. Platform Config & Rain State
+    let importedPlatform = false;
+    if (body.platformConfig && typeof body.platformConfig === 'object') {
+      const pc = body.platformConfig;
+      const edges = safeJsonParse<GameHouseEdges>(pc.gameHouseEdgesJson, {});
+      store.rainConfig = {
+        ...store.rainConfig,
+        rewardPercent: safeNum(pc.rewardPercent, store.rainConfig.rewardPercent),
+        minBalanceUsd: safeNum(pc.minBalanceUsd, store.rainConfig.minBalanceUsd),
+        maxClaimUsd: safeNum(pc.maxClaimUsd, store.rainConfig.maxClaimUsd),
+        dropIntervalMinutes: Math.trunc(
+          safeNum(pc.dropIntervalMinutes, store.rainConfig.dropIntervalMinutes)
+        ),
+        claimWindowMinutes: Math.trunc(
+          safeNum(pc.claimWindowMinutes, store.rainConfig.claimWindowMinutes)
+        ),
+        autoRainEnabled:
+          typeof pc.autoRainEnabled === 'boolean'
+            ? pc.autoRainEnabled
+            : store.rainConfig.autoRainEnabled,
+        wagerRainEnabled:
+          typeof pc.wagerRainEnabled === 'boolean'
+            ? pc.wagerRainEnabled
+            : store.rainConfig.wagerRainEnabled,
+        wagerRainPotUsd: safeNum(pc.wagerRainPotUsd, store.rainConfig.wagerRainPotUsd ?? 5),
+        wagerRainMinWagerUsd: safeNum(
+          pc.wagerRainMinWagerUsd,
+          store.rainConfig.wagerRainMinWagerUsd ?? 1000
+        ),
+        wagerRainMinOdd: safeNum(pc.wagerRainMinOdd, store.rainConfig.wagerRainMinOdd ?? 1.2),
+        wagerRainLookbackDays: Math.trunc(
+          safeNum(pc.wagerRainLookbackDays, store.rainConfig.wagerRainLookbackDays ?? 7)
+        ),
+        wagerRainIntervalMinutes: Math.trunc(
+          safeNum(pc.wagerRainIntervalMinutes, store.rainConfig.wagerRainIntervalMinutes ?? 60)
+        ),
+        wagerRainJoinWindowMinutes: Math.trunc(
+          safeNum(
+            pc.wagerRainJoinWindowMinutes,
+            store.rainConfig.wagerRainJoinWindowMinutes ?? 5
+          )
+        ),
+        gameHouseEdges: sanitizeGameHouseEdges(edges, store.rainConfig.gameHouseEdges),
+      };
+      importedPlatform = true;
+    }
+
+    if (body.rainState && typeof body.rainState === 'object') {
+      const rs = body.rainState;
+      const oldRainHist = safeJsonParse<RainRound[]>(rs.rainHistoryJson, []);
+      for (const r of oldRainHist) {
+        if (!r?.roundId) continue;
+        await upsertRainRoundDb(r);
+        if (!store.rainHistory.some((x) => x.roundId === r.roundId)) {
+          store.rainHistory.push(r);
+        }
+      }
+      store.rainHistory = store.rainHistory
+        .sort((a, b) => b.startedAt - a.startedAt)
+        .slice(0, 30);
+
+      const oldWagerHist = safeJsonParse<RainRound[]>(rs.wagerRainHistoryJson, []);
+      for (const r of oldWagerHist) {
+        if (!r?.roundId) continue;
+        await upsertRainRoundDb(r);
+        if (!store.wagerRainHistory.some((x) => x.roundId === r.roundId)) {
+          store.wagerRainHistory.push(r);
+        }
+      }
+      store.wagerRainHistory = store.wagerRainHistory
+        .sort((a, b) => b.startedAt - a.startedAt)
+        .slice(0, 30);
+
+      const oldCoinDrops = safeJsonParse<CoinDropRecord[]>(rs.coinDropsJson, []);
+      for (const cd of oldCoinDrops) {
+        if (!cd?.id) continue;
+        await upsertCoinDropDb(cd);
+        if (!store.coinDrops.some((x) => x.id === cd.id)) store.coinDrops.push(cd);
+      }
+
+      const oldTriviaDrops = safeJsonParse<TriviaDropRecord[]>(rs.triviaDropsJson, []);
+      for (const td of oldTriviaDrops) {
+        if (!td?.id) continue;
+        await upsertTriviaDropDb(td);
+        if (!store.triviaDrops.some((x) => x.id === td.id)) store.triviaDrops.push(td);
+      }
+
+      const oldRaces = safeJsonParse<WagerRaceRecord[]>(rs.wagerRacesJson, []);
+      for (const wr of oldRaces) {
+        if (!wr?.id) continue;
+        await upsertWagerRaceDb(wr);
+        if (!store.wagerRaces.some((x) => x.id === wr.id)) store.wagerRaces.push(wr);
+      }
+
+      if (typeof rs.pinnedChatMessageId === 'string' && rs.pinnedChatMessageId) {
+        store.pinnedChatMessageId = rs.pinnedChatMessageId;
+      }
+      importedPlatform = true;
+    }
+
+    await appendAdminLog({
+      adminEmail: admin.email,
+      action: 'FIRESTORE_LEGACY_IMPORT',
+      reason: `Imported from Firestore (${mode}): +${createdUsers} new users, ${restoredUsers} restored users, ${importedTxs} txs, ${importedBets} bets, ${importedSupport} support, ${importedCashCodes} cash codes`,
+    });
+
+    await persistPlatformStateNow();
+    saveNow();
+    markAdminSyncNeeded();
+    broadcastRainState();
+    broadcastPromoBanners();
+    broadcastDepositCurrencies();
+    broadcastWagerRaces();
+
+    res.json({
+      ok: true,
+      imported: {
+        createdUsers,
+        restoredUsers,
+        transactions: importedTxs,
+        bets: importedBets,
+        supportMessages: importedSupport,
+        chatMessages: importedChat,
+        bots: importedBots,
+        promoBanners: importedBanners,
+        depositCurrencies: importedCurrencies,
+        cashCodes: importedCashCodes,
+        platformRestored: importedPlatform,
+      },
+    });
+  });
+
+  // Manual Full Flush to Cloud SQL PostgreSQL (immediate force-save of all state)
+  router.post('/admin/flush-db', requireAdmin, async (req: AuthedRequest, res: Response) => {
+    const admin = req.authUser!;
+    await ensureDbLoaded();
+
+    await persistPlatformStateNow();
+
+    const userList = Object.values(store.users);
+    for (const u of userList) {
+      await upsertUserDb(u);
+    }
+
+    const botList = Object.values(store.bots);
+    for (const b of botList) {
+      await upsertBotDb(b);
+    }
+
+    for (const banner of store.promoBanners) {
+      await upsertPromoBannerDb(banner);
+    }
+
+    for (const cur of store.depositCurrencies) {
+      await upsertDepositCurrencyDb(cur);
+    }
+
+    for (const code of store.cashCodes) {
+      await upsertCashCodeDb(code);
+    }
+
+    for (const drop of store.coinDrops) {
+      await upsertCoinDropDb(drop);
+    }
+
+    for (const trivia of store.triviaDrops) {
+      await upsertTriviaDropDb(trivia);
+    }
+
+    for (const race of store.wagerRaces) {
+      await upsertWagerRaceDb(race);
+    }
+
+    const roundsMap = new Map<string, RainRound>();
+    if (store.currentRainRound) roundsMap.set(store.currentRainRound.roundId, store.currentRainRound);
+    for (const r of store.rainHistory) roundsMap.set(r.roundId, r);
+    if (store.currentWagerRainRound) {
+      roundsMap.set(store.currentWagerRainRound.roundId, store.currentWagerRainRound);
+    }
+    for (const r of store.wagerRainHistory) roundsMap.set(r.roundId, r);
+    for (const r of roundsMap.values()) {
+      await upsertRainRoundDb(r);
+    }
+
+    for (const tx of store.transactions) {
+      if (store.users[tx.userId]) {
+        await upsertTransactionDb(tx);
+      }
+    }
+
+    for (const bet of store.bets) {
+      if (store.users[bet.userId]) {
+        await upsertBetDb(bet);
+      }
+    }
+
+    for (const msg of store.chatMessages) {
+      await upsertChatMessageDb(msg);
+    }
+
+    for (const msg of store.supportMessages) {
+      await upsertSupportMessageDb(msg);
+    }
+
+    for (const [docHash, userId] of Object.entries(store.kycDocumentHashes)) {
+      await upsertKycHashDb(docHash, userId);
+    }
+
+    await appendAdminLog({
+      adminEmail: admin.email,
+      action: 'MANUAL_DB_FLUSH',
+      reason: `Flushed ${userList.length} users, ${store.transactions.length} txs, ${store.bets.length} bets, ${store.cashCodes.length} cash codes, ${store.chatMessages.length} chat msgs to PostgreSQL`,
+    });
+
+    res.json({
+      ok: true,
+      savedAt: Date.now(),
+      counts: {
+        users: userList.length,
+        transactions: store.transactions.length,
+        bets: store.bets.length,
+        cashCodes: store.cashCodes.length,
+        bots: botList.length,
+        promoBanners: store.promoBanners.length,
+        depositCurrencies: store.depositCurrencies.length,
+        chatMessages: store.chatMessages.length,
+        supportMessages: store.supportMessages.length,
+      },
+    });
+  });
+
+  // =======================
+  // ADMIN EMAIL ALERTS & PROMOTIONAL CAMPAIGNS
+  // =======================
+  router.get('/admin/emails/status', requireAdmin, async (req: AuthedRequest, res: Response) => {
+    const refresh = req.query.refresh === '1';
+    const provider = await getDetailedEmailProviderStatus(refresh);
+    res.json({
+      provider,
+      logs: (store.emailLogs || []).slice(0, 150),
+    });
+  });
+
+  router.post('/admin/emails/test', requireAdmin, async (req: AuthedRequest, res: Response) => {
+    const admin = req.authUser!;
+    const { recipientEmail } = (req.body || {}) as { recipientEmail?: string };
+    const cleanEmail = (recipientEmail || admin.email || '').trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/i.test(cleanEmail)) {
+      res.status(400).json({ error: 'Enter a valid recipient email address.' });
+      return;
+    }
+
+    const result = await sendTestEmail(cleanEmail);
+    await appendAdminLog({
+      adminEmail: admin.email,
+      action: 'SEND_TEST_EMAIL',
+      reason: `${cleanEmail} -> ${result.status} (${result.provider})`,
+    });
+    res.json({
+      ok: true,
+      ...result,
+      providerInfo: getEmailProviderStatus(),
+      logs: (store.emailLogs || []).slice(0, 150),
+    });
+  });
+
+  router.post('/admin/emails/send-promotion', requireAdmin, async (req: AuthedRequest, res: Response) => {
+    const admin = req.authUser!;
+    const { badge, subject, headline, message, promoCode, ctaLabel, audience } =
+      (req.body || {}) as {
+        badge?: string;
+        subject?: string;
+        headline?: string;
+        message?: string;
+        promoCode?: string;
+        ctaLabel?: string;
+        audience?: 'all' | 'deposited' | 'no_deposit';
+      };
+
+    const cleanSubject = (subject || '').trim().slice(0, 140);
+    const cleanHeadline = (headline || '').trim().slice(0, 140);
+    const cleanMessage = (message || '').trim().slice(0, 2000);
+    const cleanBadge = (badge || 'PROMOTION').trim().slice(0, 40) || 'PROMOTION';
+    const cleanCode = (promoCode || '').trim().toUpperCase().slice(0, 32) || undefined;
+    const cleanCta = (ctaLabel || '').trim().slice(0, 40) || undefined;
+    const cleanAudience: 'all' | 'deposited' | 'no_deposit' =
+      audience === 'deposited' || audience === 'no_deposit' ? audience : 'all';
+
+    if (!cleanSubject || !cleanHeadline || !cleanMessage) {
+      res.status(400).json({ error: 'Subject, headline, and message body are required.' });
+      return;
+    }
+
+    const summary = await sendPromotionEmailBroadcast({
+      badge: cleanBadge,
+      subject: cleanSubject,
+      headline: cleanHeadline,
+      message: cleanMessage,
+      promoCode: cleanCode,
+      ctaLabel: cleanCta,
+      audience: cleanAudience,
+    });
+
+    await appendAdminLog({
+      adminEmail: admin.email,
+      action: 'SEND_PROMO_EMAIL_BLAST',
+      reason: `"${cleanSubject}" (${cleanAudience}) -> ${summary.sent} sent, ${summary.queuedNoProvider} queued, ${summary.skippedOptOut} skipped`,
+    });
+
+    res.json({
+      ok: true,
+      summary,
+      providerInfo: getEmailProviderStatus(),
+      logs: (store.emailLogs || []).slice(0, 150),
+    });
   });
 
   return router;

@@ -6,6 +6,7 @@ import {
   CloudRain,
   Coins,
   Copy,
+  ExternalLink,
   Gift,
   Headphones,
   HelpCircle,
@@ -29,6 +30,7 @@ import type {
   CoinDropRecord,
   RainConfig,
   RainRound,
+  SiteSettings,
   SupportMessage,
   TriviaDropRecord,
 } from '../types';
@@ -37,6 +39,7 @@ import { PlayerAvatar } from './PlayerAvatar';
 
 interface ChatSidebarProps {
   user: ClientUser | null;
+  siteSettings?: SiteSettings;
   onlineCount: number;
   messages: ChatMessage[];
   pinnedMessage?: ChatMessage | null;
@@ -66,28 +69,26 @@ interface ChatSidebarProps {
   onOpenAdminPersonalChat?: (userId: string) => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
+  desktopOpen?: boolean;
+  onToggleDesktop?: () => void;
 }
 
 const USERNAME_COLOR_CLASSES = [
-  'text-emerald-700 dark:text-emerald-300',
-  'text-cyan-700 dark:text-cyan-300',
+  'text-blue-700 dark:text-blue-300',
+  'text-yellow-700 dark:text-yellow-300',
+  'text-red-700 dark:text-red-300',
+  'text-blue-600 dark:text-blue-400',
+  'text-yellow-600 dark:text-yellow-400',
+  'text-red-600 dark:text-red-400',
   'text-sky-700 dark:text-sky-300',
-  'text-violet-700 dark:text-violet-300',
   'text-amber-700 dark:text-amber-300',
-  'text-rose-700 dark:text-rose-300',
-  'text-teal-700 dark:text-teal-300',
-  'text-indigo-700 dark:text-indigo-300',
 ];
 
 const USER_BUBBLE_TINTS = [
-  'bg-emerald-500/[0.07] border-emerald-500/25 hover:bg-emerald-500/[0.11] dark:bg-emerald-500/[0.04] dark:border-emerald-500/15 dark:hover:bg-emerald-500/[0.08]',
-  'bg-cyan-500/[0.07] border-cyan-500/25 hover:bg-cyan-500/[0.11] dark:bg-cyan-500/[0.04] dark:border-cyan-500/15 dark:hover:bg-cyan-500/[0.08]',
-  'bg-sky-500/[0.07] border-sky-500/25 hover:bg-sky-500/[0.11] dark:bg-sky-500/[0.04] dark:border-sky-500/15 dark:hover:bg-sky-500/[0.08]',
-  'bg-violet-500/[0.07] border-violet-500/25 hover:bg-violet-500/[0.11] dark:bg-violet-500/[0.04] dark:border-violet-500/15 dark:hover:bg-violet-500/[0.08]',
-  'bg-amber-500/[0.07] border-amber-500/25 hover:bg-amber-500/[0.11] dark:bg-amber-500/[0.04] dark:border-amber-500/15 dark:hover:bg-amber-500/[0.08]',
-  'bg-rose-500/[0.07] border-rose-500/25 hover:bg-rose-500/[0.11] dark:bg-rose-500/[0.04] dark:border-rose-500/15 dark:hover:bg-rose-500/[0.08]',
-  'bg-teal-500/[0.07] border-teal-500/25 hover:bg-teal-500/[0.11] dark:bg-teal-500/[0.04] dark:border-teal-500/15 dark:hover:bg-teal-500/[0.08]',
-  'bg-indigo-500/[0.07] border-indigo-500/25 hover:bg-indigo-500/[0.11] dark:bg-indigo-500/[0.04] dark:border-indigo-500/15 dark:hover:bg-indigo-500/[0.08]',
+  'bg-blue-500/[0.06] border-blue-500/20 hover:bg-blue-500/[0.10] dark:bg-blue-500/[0.04] dark:border-blue-500/15 dark:hover:bg-blue-500/[0.08]',
+  'bg-yellow-400/[0.06] border-yellow-400/25 hover:bg-yellow-400/[0.10] dark:bg-yellow-400/[0.04] dark:border-yellow-400/15 dark:hover:bg-yellow-400/[0.08]',
+  'bg-red-500/[0.06] border-red-500/20 hover:bg-red-500/[0.10] dark:bg-red-500/[0.04] dark:border-red-500/15 dark:hover:bg-red-500/[0.08]',
+  'bg-slate-500/[0.05] border-slate-300/60 hover:bg-slate-500/[0.09] dark:bg-white/[0.025] dark:border-white/[0.08] dark:hover:bg-white/[0.05]',
 ];
 
 function hashName(name: string): number {
@@ -115,6 +116,7 @@ function formatCountdown(ms: number): string {
 
 export function ChatSidebar({
   user,
+  siteSettings,
   onlineCount,
   messages,
   pinnedMessage = null,
@@ -138,7 +140,13 @@ export function ChatSidebar({
   onOpenAdminPersonalChat,
   mobileOpen,
   onCloseMobile,
+  desktopOpen = true,
+  onToggleDesktop,
 }: ChatSidebarProps) {
+  const safeMessages = Array.isArray(messages) ? messages : [];
+  const safeCoinDrops = Array.isArray(coinDrops) ? coinDrops : [];
+  const safeTriviaDrops = Array.isArray(triviaDrops) ? triviaDrops : [];
+
   const [activeTab, setActiveTab] = useState<'public' | 'support'>('public');
   const [rainCardMode, setRainCardMode] = useState<'balance' | 'wager'>('balance');
 
@@ -189,13 +197,13 @@ export function ChatSidebar({
     if (activeTab === 'public') {
       feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [messages.length, activeTab]);
+  }, [safeMessages.length, activeTab]);
 
   useEffect(() => {
     if (activeTab === 'support') {
       supportEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [supportMessages.length, adminThreads, selectedAdminUserId, activeTab]);
+  }, [supportMessages.length, adminThreads.length, selectedAdminUserId, activeTab]);
 
   const loadSupportData = useCallback(async () => {
     if (!user) {
@@ -206,19 +214,22 @@ export function ChatSidebar({
     }
     try {
       if (user.isAdmin) {
-        const res = await apiRequest<{ threads: AdminSupportThread[] }>('/api/admin/support/threads');
-        setAdminThreads(res.threads);
-        const totalUnread = res.threads.reduce((acc, t) => acc + t.unreadCount, 0);
+        const res = await apiRequest<{ threads?: AdminSupportThread[] }>(
+          '/api/admin/support/threads'
+        );
+        const nextThreads = Array.isArray(res?.threads) ? res.threads : [];
+        setAdminThreads(nextThreads);
+        const totalUnread = nextThreads.reduce((acc, t) => acc + (t.unreadCount || 0), 0);
         setSupportUnread(totalUnread);
-        if (!selectedAdminUserId && res.threads.length > 0) {
-          setSelectedAdminUserId(res.threads[0].userId);
+        if (!selectedAdminUserId && nextThreads.length > 0) {
+          setSelectedAdminUserId(nextThreads[0].userId);
         }
       } else {
-        const res = await apiRequest<{ messages: SupportMessage[]; unreadCount: number }>(
+        const res = await apiRequest<{ messages?: SupportMessage[]; unreadCount?: number }>(
           '/api/support/messages'
         );
-        setSupportMessages(res.messages);
-        setSupportUnread(res.unreadCount || 0);
+        setSupportMessages(Array.isArray(res?.messages) ? res.messages : []);
+        setSupportUnread(res?.unreadCount || 0);
       }
     } catch {
       // Ignore transient poll errors
@@ -400,9 +411,9 @@ export function ChatSidebar({
       onUserUpdate(res.user);
       if (res.drop && onCoinDropsUpdated) {
         onCoinDropsUpdated(
-          coinDrops.some((d) => d.id === res.drop.id)
-            ? coinDrops.map((d) => (d.id === res.drop.id ? res.drop : d))
-            : [res.drop, ...coinDrops]
+          safeCoinDrops.some((d) => d.id === res.drop.id)
+            ? safeCoinDrops.map((d) => (d.id === res.drop.id ? res.drop : d))
+            : [res.drop, ...safeCoinDrops]
         );
       }
       setDropFeedback((prev) => ({
@@ -451,9 +462,9 @@ export function ChatSidebar({
       onUserUpdate(res.user);
       if (res.trivia && onTriviaDropsUpdated) {
         onTriviaDropsUpdated(
-          triviaDrops.some((t) => t.id === res.trivia!.id)
-            ? triviaDrops.map((t) => (t.id === res.trivia!.id ? res.trivia! : t))
-            : [res.trivia, ...triviaDrops]
+          safeTriviaDrops.some((t) => t.id === res.trivia!.id)
+            ? safeTriviaDrops.map((t) => (t.id === res.trivia!.id ? res.trivia! : t))
+            : [res.trivia, ...safeTriviaDrops]
         );
       }
       if (res.correct) {
@@ -606,29 +617,33 @@ export function ChatSidebar({
     }
   };
 
+  const safeAdminThreads = Array.isArray(adminThreads) ? adminThreads : [];
+  const safeSupportMessages = Array.isArray(supportMessages) ? supportMessages : [];
   const selectedAdminThread =
-    adminThreads.find((t) => t.userId === selectedAdminUserId) || adminThreads[0] || null;
+    safeAdminThreads.find((t) => t.userId === selectedAdminUserId) || safeAdminThreads[0] || null;
   const activeSupportFeed = user?.isAdmin
-    ? selectedAdminThread?.messages || []
-    : supportMessages;
+    ? Array.isArray(selectedAdminThread?.messages)
+      ? selectedAdminThread.messages
+      : []
+    : safeSupportMessages;
 
   const content = (
-    <aside className="flex flex-col h-full bg-white dark:bg-[#131722] border-l border-slate-200 dark:border-slate-800/80">
+    <aside className="flex flex-col h-full bg-white dark:bg-[#0B0E16] border-l border-slate-200 dark:border-white/[0.08]">
       {/* Header + Public / Support Tabs */}
-      <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800/80 bg-gradient-to-r from-white via-cyan-50/70 to-white dark:from-[#131722] dark:via-[#122029] dark:to-[#131722] flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-1 bg-slate-100 dark:bg-[#0B0E14]/90 p-1 rounded-lg border border-slate-200 dark:border-slate-800 flex-1">
+      <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#06070A] flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-1 bg-slate-100 dark:bg-[#0B0E16] p-1 rounded-lg border border-slate-200 dark:border-white/[0.08] flex-1">
           <button
             type="button"
             onClick={() => setActiveTab('public')}
             className={`flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
               activeTab === 'public'
-                ? 'bg-gradient-to-r from-emerald-500/20 to-cyan-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35'
+                ? 'bg-blue-600/15 text-blue-700 dark:text-blue-300 border border-blue-500/40'
                 : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white border border-transparent'
             }`}
           >
             <MessageSquare className="w-3.5 h-3.5" />
             <span>Chat</span>
-            <span className="inline-flex items-center gap-0.5 text-[10px] font-mono tabular-nums text-cyan-700 dark:text-cyan-300">
+            <span className="inline-flex items-center gap-0.5 text-[10px] font-mono tabular-nums text-blue-700 dark:text-blue-300">
               <Users className="w-3 h-3" />
               {onlineCount}
             </span>
@@ -638,24 +653,36 @@ export function ChatSidebar({
             onClick={() => setActiveTab('support')}
             className={`flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
               activeTab === 'support'
-                ? 'bg-gradient-to-r from-amber-500/20 to-rose-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/35'
+                ? 'bg-yellow-400/15 text-yellow-700 dark:text-yellow-300 border border-yellow-400/40'
                 : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white border border-transparent'
             }`}
           >
             <Headphones className="w-3.5 h-3.5" />
             <span>Personal</span>
             {supportUnread > 0 && (
-              <span className="min-w-[16px] h-4 px-1 rounded bg-amber-500 text-slate-950 font-mono text-[10px] font-bold flex items-center justify-center">
+              <span className="min-w-[16px] h-4 px-1 rounded bg-red-600 text-white font-mono text-[10px] font-bold flex items-center justify-center">
                 {supportUnread > 9 ? '9+' : supportUnread}
               </span>
             )}
           </button>
         </div>
 
+        {onToggleDesktop && (
+          <button
+            type="button"
+            onClick={onToggleDesktop}
+            className="hidden lg:inline-flex p-1.5 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer"
+            aria-label="Hide chat panel"
+            title="Hide chat panel"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
+
         <button
           type="button"
           onClick={onCloseMobile}
-          className="lg:hidden p-1.5 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white rounded-lg hover:bg-slate-100 dark:hover:bg-[#1A202E]"
+          className="lg:hidden p-1.5 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.06]"
           aria-label="Close chat"
         >
           <X className="w-4 h-4" />
@@ -663,16 +690,16 @@ export function ChatSidebar({
       </div>
 
       {/* Interactive Dual Claim Airdrop Card (Balance Rain + Wager Rain) */}
-      <div className="p-3 border-b border-slate-200 dark:border-slate-800/80 bg-slate-50/80 dark:bg-[#0B0E14]/70 shrink-0">
+      <div className="p-3 border-b border-slate-200 dark:border-white/[0.08] bg-slate-50/80 dark:bg-[#06070A]/80 shrink-0">
         <div
           className={`rounded-xl p-3 space-y-2.5 border ${
             rainCardMode === 'wager'
-              ? 'bg-gradient-to-br from-cyan-500/15 via-cyan-50 to-white dark:from-cyan-500/10 dark:via-[#172132] dark:to-[#131722] border-cyan-500/40'
-              : 'bg-gradient-to-br from-amber-500/15 via-amber-50 to-white dark:from-amber-500/10 dark:via-[#1f1c18] dark:to-[#131722] border-amber-500/35'
+              ? 'bg-gradient-to-br from-blue-600/12 via-blue-50 to-white dark:from-blue-600/12 dark:via-[#0B1224] dark:to-[#0B0E16] border-blue-500/35'
+              : 'bg-gradient-to-br from-yellow-400/12 via-yellow-50 to-white dark:from-yellow-400/10 dark:via-[#14120B] dark:to-[#0B0E16] border-yellow-400/35'
           }`}
         >
           {/* Switcher between Balance Rain and Wager Rain */}
-          <div className="grid grid-cols-2 gap-1 bg-slate-100 dark:bg-[#0B0E14] p-1 rounded-lg border border-slate-200 dark:border-slate-800">
+          <div className="grid grid-cols-2 gap-1 bg-slate-100 dark:bg-[#06070A] p-1 rounded-lg border border-slate-200 dark:border-white/[0.08]">
             <button
               type="button"
               onClick={() => {
@@ -681,12 +708,12 @@ export function ChatSidebar({
               }}
               className={`py-1 px-2 rounded-md text-[11px] font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1 ${
                 rainCardMode === 'balance'
-                  ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/40'
+                  ? 'bg-yellow-400/20 text-yellow-800 dark:text-yellow-300 border border-yellow-400/40'
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white border border-transparent'
               }`}
             >
               <span>Balance Rain</span>
-              {user?.joinedThisRound && <span className="text-emerald-600 dark:text-emerald-400">✓</span>}
+              {user?.joinedThisRound && <span className="text-blue-600 dark:text-blue-400">✓</span>}
             </button>
             <button
               type="button"
@@ -696,12 +723,12 @@ export function ChatSidebar({
               }}
               className={`py-1 px-2 rounded-md text-[11px] font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1 ${
                 rainCardMode === 'wager'
-                  ? 'bg-cyan-500/20 text-cyan-800 dark:text-cyan-300 border border-cyan-500/40'
+                  ? 'bg-blue-600/20 text-blue-800 dark:text-blue-300 border border-blue-500/40'
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white border border-transparent'
               }`}
             >
               <span>${wagerPotUsd.toFixed(0)} Wager Rain</span>
-              {user?.joinedWagerRound && <span className="text-emerald-600 dark:text-emerald-400">✓</span>}
+              {user?.joinedWagerRound && <span className="text-blue-600 dark:text-blue-400">✓</span>}
             </button>
           </div>
 
@@ -709,14 +736,14 @@ export function ChatSidebar({
             <>
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <CloudRain className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <CloudRain className="w-4 h-4 text-yellow-600 dark:text-yellow-400 shrink-0" />
                   <span className="text-xs font-semibold text-slate-900 dark:text-white">
                     {rainConfig.rewardPercent}% Balance Rain
                   </span>
                 </div>
                 <span
                   className={`text-[11px] font-mono tabular-nums font-medium ${
-                    isLive ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400'
+                    isLive ? 'text-yellow-600 dark:text-yellow-400' : 'text-slate-500 dark:text-slate-400'
                   }`}
                 >
                   {isLive
@@ -725,7 +752,7 @@ export function ChatSidebar({
                 </span>
               </div>
 
-              <div className="grid grid-cols-3 gap-2 text-[11px] bg-white dark:bg-[#131722] rounded-lg p-2 border border-slate-200 dark:border-slate-800/80">
+              <div className="grid grid-cols-3 gap-2 text-[11px] bg-white dark:bg-[#06070A] rounded-lg p-2 border border-slate-200 dark:border-white/[0.08]">
                 <div>
                   <div className="text-slate-500 dark:text-slate-400">Main Bal</div>
                   <div className="font-mono tabular-nums text-slate-900 dark:text-white font-medium">
@@ -736,20 +763,29 @@ export function ChatSidebar({
                   <div className="text-slate-500 dark:text-slate-400">
                     Est. (Max ${(rainConfig.maxClaimUsd ?? 1).toFixed(2)})
                   </div>
-                  <div className="font-mono tabular-nums text-amber-600 dark:text-amber-400 font-semibold">
+                  <div className="font-mono tabular-nums text-yellow-600 dark:text-yellow-400 font-semibold">
                     {user ? `$${user.estimatedRainUsd.toFixed(4)}` : '$0.0000'}
                   </div>
                 </div>
                 <div className="text-right">
                   <div className="text-slate-500 dark:text-slate-400">Joiners</div>
-                  <div className="font-mono tabular-nums text-emerald-600 dark:text-emerald-400 font-medium">
-                    {currentRainRound?.participants?.length ?? 0}
+                  <div className="font-mono tabular-nums text-blue-600 dark:text-blue-400 font-medium">
+                    {Array.isArray(currentRainRound?.participants)
+                      ? currentRainRound.participants.length
+                      : 0}
                   </div>
                 </div>
               </div>
 
+              {user?.rainBypassRequirements && (
+                <div className="text-[10.5px] font-mono text-blue-700 dark:text-blue-300 flex items-center justify-between px-1">
+                  <span>VIP Rain Bypass Active</span>
+                  <span>No min balance required</span>
+                </div>
+              )}
+
               {!inJoinWindow ? (
-                <div className="w-full py-1.5 px-3 rounded-lg bg-white dark:bg-[#131722] border border-slate-200 dark:border-slate-800 text-center text-[11px] font-mono text-slate-700 dark:text-slate-300">
+                <div className="w-full py-1.5 px-3 rounded-lg bg-white dark:bg-[#06070A] border border-slate-200 dark:border-white/[0.08] text-center text-[11px] font-mono text-slate-700 dark:text-slate-300">
                   {isLive
                     ? `Join opens in ${formatCountdown(msUntilJoinOpens)} (last ${effectiveJoinMins}m)`
                     : `Next drop in ${formatCountdown(countdownMs)}`}
@@ -762,8 +798,8 @@ export function ChatSidebar({
                     onClick={() => void handleJoinRain('balance')}
                     className={`w-full py-2 px-3 rounded-lg font-semibold text-xs transition-colors cursor-pointer ${
                       user.joinedThisRound
-                        ? 'bg-emerald-500/20 border border-emerald-500/50 text-emerald-700 dark:text-emerald-300 cursor-default'
-                        : 'bg-amber-500 hover:bg-amber-400 text-slate-950 disabled:opacity-45'
+                        ? 'bg-blue-600/20 border border-blue-500/50 text-blue-700 dark:text-blue-300 cursor-default'
+                        : 'bg-yellow-400 hover:bg-yellow-300 text-slate-950 disabled:opacity-45'
                     }`}
                   >
                     {user.joinedThisRound
@@ -777,7 +813,7 @@ export function ChatSidebar({
                   <button
                     type="button"
                     onClick={onGoToWallet}
-                    className="w-full py-2 px-3 rounded-lg bg-white hover:bg-slate-100 dark:bg-[#131722] dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-amber-700 dark:text-amber-300 font-medium text-xs transition-colors cursor-pointer"
+                    className="w-full py-2 px-3 rounded-lg bg-white hover:bg-slate-100 dark:bg-[#06070A] dark:hover:bg-white/[0.06] border border-slate-300 dark:border-white/[0.1] text-yellow-700 dark:text-yellow-300 font-medium text-xs transition-colors cursor-pointer"
                   >
                     Hold ≥ ${rainConfig.minBalanceUsd.toFixed(2)} USD to Join
                   </button>
@@ -786,7 +822,7 @@ export function ChatSidebar({
                 <button
                   type="button"
                   onClick={onRequireAuth}
-                  className="w-full py-2 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs transition-colors cursor-pointer"
+                  className="w-full py-2 px-3 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-semibold text-xs transition-colors cursor-pointer"
                 >
                   Sign In to Join Balance Rain
                 </button>
@@ -796,14 +832,14 @@ export function ChatSidebar({
             <>
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <CloudRain className="w-4 h-4 text-cyan-600 dark:text-cyan-400 shrink-0" />
+                  <CloudRain className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
                   <span className="text-xs font-semibold text-slate-900 dark:text-white">
                     ${wagerPotUsd.toFixed(2)} Equal Wager Rain
                   </span>
                 </div>
                 <span
                   className={`text-[11px] font-mono tabular-nums font-medium ${
-                    isWagerLive ? 'text-cyan-700 dark:text-cyan-300' : 'text-slate-500 dark:text-slate-400'
+                    isWagerLive ? 'text-blue-700 dark:text-blue-300' : 'text-slate-500 dark:text-slate-400'
                   }`}
                 >
                   {isWagerLive
@@ -812,7 +848,7 @@ export function ChatSidebar({
                 </span>
               </div>
 
-              <div className="grid grid-cols-3 gap-2 text-[11px] bg-white dark:bg-[#131722] rounded-lg p-2 border border-slate-200 dark:border-slate-800/80">
+              <div className="grid grid-cols-3 gap-2 text-[11px] bg-white dark:bg-[#06070A] rounded-lg p-2 border border-slate-200 dark:border-white/[0.08]">
                 <div>
                   <div className="text-slate-500 dark:text-slate-400">{wagerLookbackDays}d Wager</div>
                   <div className="font-mono tabular-nums text-slate-900 dark:text-white font-medium">
@@ -821,20 +857,29 @@ export function ChatSidebar({
                 </div>
                 <div>
                   <div className="text-slate-500 dark:text-slate-400">Est. Equal</div>
-                  <div className="font-mono tabular-nums text-cyan-700 dark:text-cyan-300 font-semibold">
+                  <div className="font-mono tabular-nums text-blue-700 dark:text-blue-300 font-semibold">
                     ${user ? (user.estimatedWagerRainUsd || 0).toFixed(4) : '0.0000'}
                   </div>
                 </div>
                 <div className="text-right">
                   <div className="text-slate-500 dark:text-slate-400">Joiners</div>
-                  <div className="font-mono tabular-nums text-emerald-600 dark:text-emerald-400 font-medium">
-                    {currentWagerRainRound?.participants?.length ?? 0}
+                  <div className="font-mono tabular-nums text-yellow-600 dark:text-yellow-400 font-medium">
+                    {Array.isArray(currentWagerRainRound?.participants)
+                      ? currentWagerRainRound.participants.length
+                      : 0}
                   </div>
                 </div>
               </div>
 
+              {user?.rainBypassRequirements && (
+                <div className="text-[10.5px] font-mono text-blue-700 dark:text-blue-300 flex items-center justify-between px-1">
+                  <span>VIP Rain Bypass Active</span>
+                  <span>No min wager required</span>
+                </div>
+              )}
+
               {!inWagerJoinWindow ? (
-                <div className="w-full py-1.5 px-3 rounded-lg bg-white dark:bg-[#131722] border border-slate-200 dark:border-slate-800 text-center text-[11px] font-mono text-slate-700 dark:text-slate-300">
+                <div className="w-full py-1.5 px-3 rounded-lg bg-white dark:bg-[#06070A] border border-slate-200 dark:border-white/[0.08] text-center text-[11px] font-mono text-slate-700 dark:text-slate-300">
                   {isWagerLive
                     ? `Join opens in ${formatCountdown(wagerMsUntilJoinOpens)} (last ${effectiveWagerJoinMins}m)`
                     : `Next wager drop in ${formatCountdown(wagerCountdownMs)}`}
@@ -847,8 +892,8 @@ export function ChatSidebar({
                     onClick={() => void handleJoinRain('wager')}
                     className={`w-full py-2 px-3 rounded-lg font-semibold text-xs transition-colors cursor-pointer ${
                       user.joinedWagerRound
-                        ? 'bg-emerald-500/20 border border-emerald-500/50 text-emerald-700 dark:text-emerald-300 cursor-default'
-                        : 'bg-cyan-400 hover:bg-cyan-300 text-slate-950 disabled:opacity-45'
+                        ? 'bg-blue-600/20 border border-blue-500/50 text-blue-700 dark:text-blue-300 cursor-default'
+                        : 'bg-blue-600 hover:bg-blue-500 text-white disabled:opacity-45'
                     }`}
                   >
                     {user.joinedWagerRound
@@ -859,7 +904,7 @@ export function ChatSidebar({
                   <button
                     type="button"
                     onClick={onGoToGames || onGoToWallet}
-                    className="w-full py-2 px-3 rounded-lg bg-white hover:bg-slate-100 dark:bg-[#131722] dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-cyan-700 dark:text-cyan-300 font-medium text-xs transition-colors cursor-pointer"
+                    className="w-full py-2 px-3 rounded-lg bg-white hover:bg-slate-100 dark:bg-[#06070A] dark:hover:bg-white/[0.06] border border-slate-300 dark:border-white/[0.1] text-blue-700 dark:text-blue-300 font-medium text-xs transition-colors cursor-pointer"
                   >
                     Wager ${wagerMinUsd.toLocaleString()} @ ≥{wagerMinOdd.toFixed(2)}x ({wagerLookbackDays}d) to Join
                   </button>
@@ -868,7 +913,7 @@ export function ChatSidebar({
                 <button
                   type="button"
                   onClick={onRequireAuth}
-                  className="w-full py-2 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs transition-colors cursor-pointer"
+                  className="w-full py-2 px-3 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-semibold text-xs transition-colors cursor-pointer"
                 >
                   Sign In to Join Wager Rain
                 </button>
@@ -879,7 +924,7 @@ export function ChatSidebar({
           {claimFeedback && (
             <p
               className={`text-[11px] font-mono ${
-                claimFeedback.type === 'ok' ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                claimFeedback.type === 'ok' ? 'text-blue-600 dark:text-blue-400' : 'text-red-600 dark:text-red-400'
               }`}
             >
               {claimFeedback.msg}
@@ -892,11 +937,11 @@ export function ChatSidebar({
         <>
           {/* Pinned Chat Message Banner */}
           {pinnedMessage && (
-            <div className="px-3 py-2 bg-amber-500/12 border-b border-amber-500/35 flex items-start justify-between gap-2 shrink-0">
+            <div className="px-3 py-2 bg-yellow-400/12 border-b border-yellow-400/35 flex items-start justify-between gap-2 shrink-0">
               <div className="flex items-start gap-2 min-w-0 text-xs">
-                <Pin className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <Pin className="w-3.5 h-3.5 text-yellow-600 dark:text-yellow-400 shrink-0 mt-0.5" />
                 <div className="min-w-0">
-                  <div className="text-[10px] font-mono uppercase text-amber-700 dark:text-amber-300 font-semibold">
+                  <div className="text-[10px] font-mono uppercase text-yellow-700 dark:text-yellow-300 font-semibold">
                     Pinned · {pinnedMessage.isAdmin ? 'ADMIN' : pinnedMessage.username}
                   </div>
                   <p className="text-slate-800 dark:text-slate-100 text-[11px] break-words leading-snug">
@@ -908,7 +953,7 @@ export function ChatSidebar({
                 <button
                   type="button"
                   onClick={() => void handleTogglePin(pinnedMessage.id, true)}
-                  className="p-1 rounded bg-white dark:bg-[#0B0E14] border border-slate-300 dark:border-slate-700 text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white shrink-0 cursor-pointer"
+                  className="p-1 rounded bg-white dark:bg-[#06070A] border border-slate-300 dark:border-white/[0.1] text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white shrink-0 cursor-pointer"
                   title="Unpin message"
                 >
                   <PinOff className="w-3 h-3" />
@@ -921,10 +966,10 @@ export function ChatSidebar({
           {user?.isAdmin && tipTarget && (
             <form
               onSubmit={handleSendQuickTip}
-              className="p-3 bg-slate-50 dark:bg-[#0B0E14] border-b border-emerald-500/40 space-y-2 shrink-0 text-xs"
+              className="p-3 bg-slate-50 dark:bg-[#06070A] border-b border-blue-500/40 space-y-2 shrink-0 text-xs"
             >
               <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-600 dark:text-emerald-400">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-blue-600 dark:text-blue-400">
                   <Gift className="w-3.5 h-3.5" />
                   Tip @{tipTarget.username} (USDT)
                 </span>
@@ -944,7 +989,7 @@ export function ChatSidebar({
                   required
                   value={tipAmount}
                   onChange={(e) => setTipAmount(e.target.value)}
-                  className="w-24 bg-white dark:bg-[#131722] border border-slate-300 dark:border-slate-700 rounded px-2 py-1.5 font-mono text-slate-900 dark:text-white"
+                  className="w-24 bg-white dark:bg-[#0B0E16] border border-slate-300 dark:border-white/[0.1] rounded px-2 py-1.5 font-mono text-slate-900 dark:text-white"
                   placeholder="5.00"
                 />
                 <input
@@ -952,12 +997,12 @@ export function ChatSidebar({
                   value={tipNote}
                   onChange={(e) => setTipNote(e.target.value)}
                   placeholder="Optional note"
-                  className="flex-1 bg-white dark:bg-[#131722] border border-slate-300 dark:border-slate-700 rounded px-2 py-1.5 text-slate-900 dark:text-white"
+                  className="flex-1 bg-white dark:bg-[#0B0E16] border border-slate-300 dark:border-white/[0.1] rounded px-2 py-1.5 text-slate-900 dark:text-white"
                 />
                 <button
                   type="submit"
                   disabled={tipBusy}
-                  className="px-2.5 py-1.5 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold cursor-pointer disabled:opacity-50"
+                  className="px-2.5 py-1.5 rounded bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-semibold cursor-pointer disabled:opacity-50"
                 >
                   Send
                 </button>
@@ -966,14 +1011,14 @@ export function ChatSidebar({
           )}
 
           {modFeedback && (
-            <div className="px-3 py-1.5 bg-emerald-500/10 border-b border-emerald-500/30 text-[11px] font-mono text-emerald-700 dark:text-emerald-300 shrink-0">
+            <div className="px-3 py-1.5 bg-blue-500/10 border-b border-blue-500/30 text-[11px] font-mono text-blue-700 dark:text-blue-300 shrink-0">
               {modFeedback}
             </div>
           )}
 
           {/* Live Public Messages Feed */}
           <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
-            {messages.map((m) => {
+            {safeMessages.map((m) => {
               const timeStr = new Date(m.createdAt).toLocaleTimeString([], {
                 hour: '2-digit',
                 minute: '2-digit',
@@ -996,7 +1041,7 @@ export function ChatSidebar({
                         setTipTarget({ userId: m.userId, username: m.username });
                         setTipAmount('5.00');
                       }}
-                      className="p-0.5 text-emerald-600 hover:text-emerald-500 dark:text-emerald-400 dark:hover:text-emerald-300 cursor-pointer"
+                      className="p-0.5 text-blue-600 hover:text-blue-500 dark:text-blue-400 dark:hover:text-blue-300 cursor-pointer"
                       title={`Tip ${m.username}`}
                     >
                       <Gift className="w-3 h-3" />
@@ -1006,7 +1051,7 @@ export function ChatSidebar({
                     type="button"
                     onClick={() => void handleTogglePin(m.id)}
                     className={`p-0.5 cursor-pointer ${
-                      isPinned ? 'text-amber-600 dark:text-amber-300' : 'text-slate-400 hover:text-amber-600 dark:hover:text-amber-300'
+                      isPinned ? 'text-yellow-600 dark:text-yellow-300' : 'text-slate-400 hover:text-yellow-600 dark:hover:text-yellow-300'
                     }`}
                     title={isPinned ? 'Unpin message' : 'Pin message'}
                   >
@@ -1015,7 +1060,7 @@ export function ChatSidebar({
                   <button
                     type="button"
                     onClick={() => void handleRemoveMessage(m.id)}
-                    className="p-0.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                    className="p-0.5 text-slate-400 hover:text-red-600 dark:hover:text-red-400 cursor-pointer"
                     title="Remove message"
                   >
                     <Trash2 className="w-3 h-3" />
@@ -1045,12 +1090,12 @@ export function ChatSidebar({
 
                 const catTheme =
                   cat === 'promo'
-                    ? 'from-emerald-500/18 via-emerald-50 to-white dark:via-[#102420] dark:to-[#0B0E14] border-emerald-500/45 text-emerald-700 dark:text-emerald-300'
+                    ? 'from-blue-600/15 via-blue-50 to-white dark:via-[#0B1224] dark:to-[#06070A] border-blue-500/45 text-blue-700 dark:text-blue-300'
                     : cat === 'maintenance'
-                    ? 'from-amber-500/18 via-amber-50 to-white dark:via-[#241c10] dark:to-[#0B0E14] border-amber-500/45 text-amber-700 dark:text-amber-300'
+                    ? 'from-yellow-400/15 via-yellow-50 to-white dark:via-[#14120B] dark:to-[#06070A] border-yellow-400/45 text-yellow-700 dark:text-yellow-300'
                     : cat === 'alert'
-                    ? 'from-rose-500/18 via-rose-50 to-white dark:via-[#241016] dark:to-[#0B0E14] border-rose-500/45 text-rose-700 dark:text-rose-300'
-                    : 'from-cyan-500/18 via-cyan-50 to-white dark:via-[#101e29] dark:to-[#0B0E14] border-cyan-500/45 text-cyan-700 dark:text-cyan-300';
+                    ? 'from-red-600/15 via-red-50 to-white dark:via-[#1F0B0E] dark:to-[#06070A] border-red-500/45 text-red-700 dark:text-red-300'
+                    : 'from-blue-500/15 via-blue-50 to-white dark:via-[#0B1224] dark:to-[#06070A] border-blue-500/45 text-blue-700 dark:text-blue-300';
 
                 return (
                   <div
@@ -1080,7 +1125,7 @@ export function ChatSidebar({
                           else if (ctaTarget === 'games') onGoToGames?.();
                           else onCloseMobile();
                         }}
-                        className="w-full py-1.5 px-3 rounded-lg bg-white/90 hover:bg-slate-100 dark:bg-[#0B0E14]/90 dark:hover:bg-[#1A202E] border border-current/40 text-xs font-semibold cursor-pointer transition-colors"
+                        className="w-full py-1.5 px-3 rounded-lg bg-white/90 hover:bg-slate-100 dark:bg-[#06070A]/90 dark:hover:bg-white/[0.06] border border-current/40 text-xs font-semibold cursor-pointer transition-colors"
                       >
                         {ctaLabel}
                       </button>
@@ -1093,11 +1138,15 @@ export function ChatSidebar({
               if (m.type === 'coindrop_live' || m.type === 'coindrop_report') {
                 const dropId =
                   typeof m.meta?.coinDropId === 'string' ? m.meta.coinDropId : '';
-                const liveDrop = coinDrops.find((d) => d.id === dropId);
+                const liveDrop = safeCoinDrops.find((d) => d.id === dropId);
+                const dropParticipants = Array.isArray(liveDrop?.participants)
+                  ? liveDrop.participants
+                  : [];
+                const dropClaims = Array.isArray(liveDrop?.claims) ? liveDrop.claims : [];
                 const isLiveDrop =
                   Boolean(liveDrop) && liveDrop!.status === 'LIVE' && now < liveDrop!.endsAt;
                 const userJoinedDrop = Boolean(
-                  user && liveDrop?.participants.some((p) => p.userId === user.id)
+                  user && dropParticipants.some((p) => p.userId === user.id)
                 );
                 const reportClaims = Array.isArray(m.meta?.claims)
                   ? (m.meta.claims as Array<{
@@ -1106,17 +1155,17 @@ export function ChatSidebar({
                       avatarUrl?: string;
                       usdAmount: number;
                     }>)
-                  : liveDrop?.claims || [];
+                  : dropClaims;
                 const fb = dropId ? dropFeedback[dropId] : undefined;
 
                 return (
                   <div
                     key={m.id}
-                    className="group p-3 rounded-xl border bg-gradient-to-br from-amber-500/15 via-amber-50 to-white dark:via-[#1a1a28] dark:to-[#0B0E14] border-amber-500/45 text-xs space-y-2"
+                    className="group p-3 rounded-xl border bg-gradient-to-br from-yellow-400/15 via-yellow-50 to-white dark:via-[#14120B] dark:to-[#06070A] border-yellow-400/45 text-xs space-y-2"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 font-semibold text-amber-700 dark:text-amber-300">
-                        <Coins className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-yellow-700 dark:text-yellow-300">
+                        <Coins className="w-3.5 h-3.5 text-yellow-600 dark:text-yellow-400" />
                         <span>{liveDrop?.title || 'ADMIN Coin Drop'}</span>
                       </span>
                       <div className="flex items-center gap-1.5">
@@ -1131,22 +1180,22 @@ export function ChatSidebar({
 
                     {liveDrop ? (
                       <>
-                        <div className="grid grid-cols-3 gap-1.5 bg-white/85 dark:bg-[#0B0E14]/85 border border-amber-500/20 rounded-lg px-2.5 py-1.5 text-[11px] font-mono tabular-nums">
+                        <div className="grid grid-cols-3 gap-1.5 bg-white/85 dark:bg-[#06070A]/85 border border-yellow-400/20 rounded-lg px-2.5 py-1.5 text-[11px] font-mono tabular-nums">
                           <div>
                             <div className="text-[9px] text-slate-500 dark:text-slate-400">Pot</div>
-                            <div className="text-emerald-700 dark:text-emerald-300 font-bold">
+                            <div className="text-blue-700 dark:text-blue-300 font-bold">
                               ${liveDrop.potUsdt.toFixed(2)}
                             </div>
                           </div>
                           <div>
                             <div className="text-[9px] text-slate-500 dark:text-slate-400">Spots</div>
-                            <div className="text-cyan-700 dark:text-cyan-300 font-semibold">
-                              {liveDrop.participants.length}/{liveDrop.maxParticipants}
+                            <div className="text-yellow-700 dark:text-yellow-300 font-semibold">
+                              {dropParticipants.length}/{liveDrop.maxParticipants}
                             </div>
                           </div>
                           <div className="text-right">
                             <div className="text-[9px] text-slate-500 dark:text-slate-400">Wager</div>
-                            <div className="text-amber-700 dark:text-amber-300 font-semibold">
+                            <div className="text-red-600 dark:text-red-400 font-semibold">
                               {liveDrop.wagerMultiplier > 0
                                 ? `${liveDrop.wagerMultiplier}x Bonus`
                                 : '0x Main'}
@@ -1170,12 +1219,12 @@ export function ChatSidebar({
                           </div>
                         )}
 
-                        {liveDrop.participants.length > 0 && (
+                        {dropParticipants.length > 0 && (
                           <div className="flex flex-wrap gap-1">
-                            {liveDrop.participants.slice(0, 12).map((p) => (
+                            {dropParticipants.slice(0, 12).map((p) => (
                               <span
                                 key={p.userId}
-                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/90 dark:bg-[#0B0E14]/90 border border-slate-200 dark:border-slate-800 text-[10px]"
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/90 dark:bg-[#06070A]/90 border border-slate-200 dark:border-white/[0.08] text-[10px]"
                               >
                                 <PlayerAvatar
                                   username={p.username}
@@ -1187,9 +1236,9 @@ export function ChatSidebar({
                                 </span>
                               </span>
                             ))}
-                            {liveDrop.participants.length > 12 && (
+                            {dropParticipants.length > 12 && (
                               <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 px-1">
-                                +{liveDrop.participants.length - 12} more
+                                +{dropParticipants.length - 12} more
                               </span>
                             )}
                           </div>
@@ -1202,13 +1251,13 @@ export function ChatSidebar({
                               disabled={
                                 joiningDropId === liveDrop.id ||
                                 userJoinedDrop ||
-                                liveDrop.participants.length >= liveDrop.maxParticipants
+                                dropParticipants.length >= liveDrop.maxParticipants
                               }
                               onClick={() => void handleJoinCoinDrop(liveDrop.id)}
                               className={`w-full py-1.5 px-3 rounded-lg font-semibold text-xs cursor-pointer transition-colors ${
                                 userJoinedDrop
-                                  ? 'bg-emerald-500/20 border border-emerald-500/45 text-emerald-700 dark:text-emerald-300 cursor-default'
-                                  : 'bg-amber-500 hover:bg-amber-400 text-slate-950 disabled:opacity-50'
+                                  ? 'bg-blue-600/20 border border-blue-500/45 text-blue-700 dark:text-blue-300 cursor-default'
+                                  : 'bg-yellow-400 hover:bg-yellow-300 text-slate-950 disabled:opacity-50'
                               }`}
                             >
                               {joiningDropId === liveDrop.id
@@ -1221,7 +1270,7 @@ export function ChatSidebar({
                             </button>
                           ) : (
                             <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                              Coin Drop closed · {liveDrop.claims.length} paid ($
+                              Coin Drop closed · {dropClaims.length} paid ($
                               {liveDrop.totalDistributedUsd.toFixed(2)} USDT)
                             </div>
                           )
@@ -1232,7 +1281,7 @@ export function ChatSidebar({
                     )}
 
                     {m.type === 'coindrop_report' && reportClaims.length > 0 && (
-                      <div className="max-h-32 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800/70 bg-white/80 dark:bg-[#0B0E14]/80 border border-slate-200 dark:border-slate-800/80 rounded-lg">
+                      <div className="max-h-32 overflow-y-auto divide-y divide-slate-200 dark:divide-white/[0.06] bg-white/80 dark:bg-[#06070A]/80 border border-slate-200 dark:border-white/[0.08] rounded-lg">
                         {reportClaims.map((c, idx) => (
                           <div
                             key={`${c.userId || c.username}-${idx}`}
@@ -1248,7 +1297,7 @@ export function ChatSidebar({
                                 {c.username}
                               </span>
                             </div>
-                            <span className="font-mono tabular-nums font-semibold text-emerald-700 dark:text-emerald-300 shrink-0">
+                            <span className="font-mono tabular-nums font-semibold text-blue-700 dark:text-blue-300 shrink-0">
                               +${c.usdAmount.toFixed(4)} USDT
                             </span>
                           </div>
@@ -1259,7 +1308,7 @@ export function ChatSidebar({
                     {fb?.msg && (
                       <div
                         className={`text-[10.5px] font-mono ${
-                          fb.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                          fb.ok ? 'text-blue-600 dark:text-blue-400' : 'text-red-600 dark:text-red-400'
                         }`}
                       >
                         {fb.msg}
@@ -1273,13 +1322,16 @@ export function ChatSidebar({
               if (m.type === 'trivia_live' || m.type === 'trivia_winner') {
                 const triviaId =
                   typeof m.meta?.triviaId === 'string' ? m.meta.triviaId : '';
-                const liveTrivia = triviaDrops.find((t) => t.id === triviaId);
+                const liveTrivia = safeTriviaDrops.find((t) => t.id === triviaId);
+                const triviaWinners = Array.isArray(liveTrivia?.winners)
+                  ? liveTrivia.winners
+                  : [];
                 const isLiveTrivia =
                   Boolean(liveTrivia) &&
                   liveTrivia!.status === 'LIVE' &&
                   now < liveTrivia!.endsAt;
                 const alreadyWon = Boolean(
-                  user && liveTrivia?.winners.some((w) => w.userId === user.id)
+                  user && triviaWinners.some((w) => w.userId === user.id)
                 );
                 const fb = triviaId ? triviaFeedback[triviaId] : undefined;
 
@@ -1291,11 +1343,11 @@ export function ChatSidebar({
                   return (
                     <div
                       key={m.id}
-                      className="group p-2.5 rounded-xl border bg-gradient-to-r from-violet-500/15 via-violet-50 to-white dark:via-[#18172b] dark:to-[#0B0E14] border-violet-500/40 text-xs space-y-1.5"
+                      className="group p-2.5 rounded-xl border bg-gradient-to-r from-blue-600/15 via-blue-50 to-white dark:via-[#0B1224] dark:to-[#06070A] border-blue-500/40 text-xs space-y-1.5"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 font-semibold text-violet-700 dark:text-violet-300">
-                          <Trophy className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-blue-700 dark:text-blue-300">
+                          <Trophy className="w-3.5 h-3.5 text-yellow-600 dark:text-yellow-400" />
                           <span>Trivia Result</span>
                         </span>
                         <div className="flex items-center gap-1.5">
@@ -1322,11 +1374,11 @@ export function ChatSidebar({
                 return (
                   <div
                     key={m.id}
-                    className="group p-3 rounded-xl border bg-gradient-to-br from-violet-500/15 via-violet-50 to-white dark:via-[#16192c] dark:to-[#0B0E14] border-violet-500/45 text-xs space-y-2"
+                    className="group p-3 rounded-xl border bg-gradient-to-br from-blue-600/15 via-blue-50 to-white dark:via-[#0B1224] dark:to-[#06070A] border-blue-500/45 text-xs space-y-2"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 font-semibold text-violet-700 dark:text-violet-300">
-                        <HelpCircle className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-blue-700 dark:text-blue-300">
+                        <HelpCircle className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
                         <span>Live Chat Trivia</span>
                       </span>
                       <div className="flex items-center gap-1.5">
@@ -1345,32 +1397,32 @@ export function ChatSidebar({
                           {liveTrivia.question}
                         </div>
                         {liveTrivia.hint && (
-                          <div className="text-[11px] font-mono text-cyan-700 dark:text-cyan-300">
+                          <div className="text-[11px] font-mono text-yellow-700 dark:text-yellow-300">
                             Hint: {liveTrivia.hint}
                           </div>
                         )}
-                        <div className="flex items-center justify-between text-[11px] font-mono tabular-nums bg-white/80 dark:bg-[#0B0E14]/80 border border-violet-500/25 rounded-lg px-2.5 py-1.5">
-                          <span className="text-emerald-700 dark:text-emerald-300 font-bold">
+                        <div className="flex items-center justify-between text-[11px] font-mono tabular-nums bg-white/80 dark:bg-[#06070A]/80 border border-blue-500/25 rounded-lg px-2.5 py-1.5">
+                          <span className="text-blue-700 dark:text-blue-300 font-bold">
                             Reward: ${liveTrivia.rewardUsdt.toFixed(2)} USDT
                           </span>
                           <span className="text-slate-700 dark:text-slate-300">
-                            Winners: {liveTrivia.winners.length}/{liveTrivia.maxWinners}
+                            Winners: {triviaWinners.length}/{liveTrivia.maxWinners}
                           </span>
                         </div>
 
-                        {liveTrivia.winners.length > 0 && (
+                        {triviaWinners.length > 0 && (
                           <div className="flex flex-wrap gap-1">
-                            {liveTrivia.winners.map((w) => (
+                            {triviaWinners.map((w) => (
                               <span
                                 key={w.userId}
-                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/90 dark:bg-[#0B0E14]/90 border border-emerald-500/35 text-[10px]"
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/90 dark:bg-[#06070A]/90 border border-blue-500/35 text-[10px]"
                               >
                                 <PlayerAvatar
                                   username={w.username}
                                   avatarUrl={w.avatarUrl}
                                   size="xs"
                                 />
-                                <span className="text-emerald-700 dark:text-emerald-300 font-medium">{w.username}</span>
+                                <span className="text-blue-700 dark:text-blue-300 font-medium">{w.username}</span>
                               </span>
                             ))}
                           </div>
@@ -1391,7 +1443,7 @@ export function ChatSidebar({
                                 }))
                               }
                               placeholder="Type exact answer..."
-                              className="flex-1 min-w-0 bg-white dark:bg-[#0B0E14] border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-violet-500 dark:focus:border-violet-400"
+                              className="flex-1 min-w-0 bg-white dark:bg-[#06070A] border border-slate-300 dark:border-white/[0.1] rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500 dark:focus:border-blue-400"
                             />
                             <button
                               type="submit"
@@ -1399,14 +1451,14 @@ export function ChatSidebar({
                                 triviaBusyId === liveTrivia.id ||
                                 !(triviaInputs[liveTrivia.id] || '').trim()
                               }
-                              className="px-3 py-1.5 rounded-lg bg-violet-500 hover:bg-violet-400 text-white font-semibold text-xs cursor-pointer disabled:opacity-45 shrink-0"
+                              className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs cursor-pointer disabled:opacity-45 shrink-0"
                             >
                               Answer
                             </button>
                           </form>
                         )}
                         {alreadyWon && (
-                          <div className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400">
+                          <div className="text-[11px] font-mono text-blue-600 dark:text-blue-400">
                             You won this Trivia round!
                           </div>
                         )}
@@ -1418,7 +1470,7 @@ export function ChatSidebar({
                     {fb?.msg && (
                       <div
                         className={`text-[10.5px] font-mono ${
-                          fb.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                          fb.ok ? 'text-blue-600 dark:text-blue-400' : 'text-red-600 dark:text-red-400'
                         }`}
                       >
                         {fb.msg}
@@ -1456,21 +1508,21 @@ export function ChatSidebar({
                     className={`group p-3 rounded-xl border text-xs leading-relaxed ${
                       m.type === 'rainbot_report'
                         ? reportRainType === 'wager'
-                          ? 'bg-gradient-to-br from-cyan-500/15 via-cyan-50 to-white dark:via-[#111e2b] dark:to-[#0B0E14] border-cyan-500/45 text-slate-800 dark:text-slate-100'
-                          : 'bg-gradient-to-br from-emerald-500/15 via-emerald-50 to-white dark:via-[#11241e] dark:to-[#0B0E14] border-emerald-500/45 text-slate-800 dark:text-slate-100'
+                          ? 'bg-gradient-to-br from-blue-600/15 via-blue-50 to-white dark:via-[#0B1224] dark:to-[#06070A] border-blue-500/45 text-slate-800 dark:text-slate-100'
+                          : 'bg-gradient-to-br from-yellow-400/15 via-yellow-50 to-white dark:via-[#14120B] dark:to-[#06070A] border-yellow-400/45 text-slate-800 dark:text-slate-100'
                         : m.type === 'rainbot_live'
-                        ? 'bg-gradient-to-r from-amber-500/14 via-amber-50 to-white dark:via-[#221a12] dark:to-[#0B0E14] border-amber-500/35 text-slate-800 dark:text-slate-100'
-                        : 'bg-slate-100 dark:bg-[#1A202E]/90 border-cyan-500/25 text-slate-700 dark:text-slate-200'
+                        ? 'bg-gradient-to-r from-yellow-400/14 via-yellow-50 to-white dark:via-[#14120B] dark:to-[#06070A] border-yellow-400/35 text-slate-800 dark:text-slate-100'
+                        : 'bg-slate-100 dark:bg-white/[0.04] border-blue-500/25 text-slate-700 dark:text-slate-200'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2 mb-1.5">
-                      <span className="inline-flex items-center gap-1.5 font-semibold text-amber-700 dark:text-amber-300">
-                        <Bot className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-300" />
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-yellow-700 dark:text-yellow-300">
+                        <Bot className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
                         <span>Rainbot</span>
                         {m.type === 'rainbot_report' && (
                           <span
                             className={`text-[10px] font-mono uppercase font-semibold ${
-                              reportRainType === 'wager' ? 'text-cyan-700 dark:text-cyan-300' : 'text-amber-700 dark:text-amber-300'
+                              reportRainType === 'wager' ? 'text-blue-700 dark:text-blue-300' : 'text-yellow-700 dark:text-yellow-300'
                             }`}
                           >
                             · {reportRainType === 'wager' ? 'Wager Rain Drop' : 'Balance Rain Drop'}
@@ -1487,7 +1539,7 @@ export function ChatSidebar({
 
                     {reportClaims ? (
                       <div className="space-y-2">
-                        <div className="flex items-center justify-between gap-2 text-[11px] bg-white/85 dark:bg-[#0B0E14]/85 border border-emerald-500/25 rounded-lg px-2.5 py-2">
+                        <div className="flex items-center justify-between gap-2 text-[11px] bg-white/85 dark:bg-[#06070A]/85 border border-blue-500/25 rounded-lg px-2.5 py-2">
                           <div className="space-y-0.5">
                             <div className="text-slate-900 dark:text-white font-semibold">
                               {reportClaims.length} Player{reportClaims.length === 1 ? '' : 's'} Paid
@@ -1499,10 +1551,10 @@ export function ChatSidebar({
                             )}
                           </div>
                           <div className="text-right font-mono tabular-nums">
-                            <div className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                            <div className="text-sm font-bold text-blue-600 dark:text-blue-400">
                               ${reportTotalUsd.toFixed(4)}
                             </div>
-                            <div className="text-[10px] text-cyan-700 dark:text-cyan-300">USDT Distributed</div>
+                            <div className="text-[10px] text-yellow-700 dark:text-yellow-300">USDT Distributed</div>
                           </div>
                         </div>
 
@@ -1511,11 +1563,11 @@ export function ChatSidebar({
                             No eligible joiners recorded this round.
                           </p>
                         ) : (
-                          <div className="max-h-48 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800/70 bg-white/80 dark:bg-[#0B0E14]/80 border border-slate-200 dark:border-slate-800/80 rounded-lg">
+                          <div className="max-h-48 overflow-y-auto divide-y divide-slate-200 dark:divide-white/[0.06] bg-white/80 dark:bg-[#06070A]/80 border border-slate-200 dark:border-white/[0.08] rounded-lg">
                             {reportClaims.map((c, idx) => (
                               <div
                                 key={`${c.userId || c.username}-${idx}`}
-                                className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[11px] hover:bg-slate-50 dark:hover:bg-[#131722]/90"
+                                className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[11px] hover:bg-slate-50 dark:hover:bg-[#0B0E16]"
                               >
                                 <div className="flex items-center gap-2 min-w-0">
                                   <span className="text-[10px] font-mono tabular-nums text-slate-500 w-5 shrink-0">
@@ -1534,7 +1586,7 @@ export function ChatSidebar({
                                     {c.username}
                                   </span>
                                 </div>
-                                <span className="font-mono tabular-nums font-semibold text-emerald-700 dark:text-emerald-300 shrink-0">
+                                <span className="font-mono tabular-nums font-semibold text-blue-700 dark:text-blue-300 shrink-0">
                                   +{formatCryptoAmount(c.cryptoAmount, 'USDT')} {c.currency}
                                 </span>
                               </div>
@@ -1567,16 +1619,16 @@ export function ChatSidebar({
                   key={m.id}
                   className={`group px-2.5 py-2 rounded-xl border transition-colors text-xs ${
                     isPinned
-                      ? 'bg-amber-500/15 border-amber-500/40'
+                      ? 'bg-yellow-400/15 border-yellow-400/40'
                       : isAdminChat
-                      ? 'bg-gradient-to-r from-amber-500/12 to-emerald-500/5 border-amber-500/35'
+                      ? 'bg-gradient-to-r from-yellow-400/12 to-red-500/8 border-yellow-400/35'
                       : getUserBubbleTint(m.username)
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span
                       className={`inline-flex items-center gap-1.5 font-semibold truncate ${
-                        isAdminChat ? 'text-amber-700 dark:text-amber-300 font-mono' : getUsernameColorClass(m.username)
+                        isAdminChat ? 'text-yellow-700 dark:text-yellow-300 font-mono' : getUsernameColorClass(m.username)
                       }`}
                     >
                       <PlayerAvatar
@@ -1598,12 +1650,12 @@ export function ChatSidebar({
                   <p className="text-slate-800 dark:text-slate-100 mt-1 break-words leading-relaxed">{m.text}</p>
 
                   {sharedCashCode && (
-                    <div className="mt-2 p-2.5 rounded-lg bg-gradient-to-r from-emerald-500/15 to-cyan-500/10 border border-emerald-500/40 flex items-center justify-between gap-2">
+                    <div className="mt-2 p-2.5 rounded-lg bg-gradient-to-r from-blue-600/12 to-yellow-400/10 border border-blue-500/35 flex items-center justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold text-slate-900 dark:text-white">
-                          <Ticket className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                          <Ticket className="w-3.5 h-3.5 text-yellow-600 dark:text-yellow-400 shrink-0" />
                           <span className="tracking-wider truncate">{sharedCashCode}</span>
-                          <span className="text-emerald-700 dark:text-emerald-300">${sharedAmount.toFixed(2)}</span>
+                          <span className="text-blue-700 dark:text-blue-300">${sharedAmount.toFixed(2)}</span>
                         </div>
                         <div className="text-[10px] font-mono text-slate-600 dark:text-slate-300 mt-0.5">
                           {sharedWagerMult > 0 ? `${sharedWagerMult}x Bonus` : '0x Main'}
@@ -1619,7 +1671,7 @@ export function ChatSidebar({
                           setCopiedCode(sharedCashCode);
                           setTimeout(() => setCopiedCode(null), 1500);
                         }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-[11px] shrink-0 cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-semibold text-[11px] shrink-0 cursor-pointer"
                       >
                         {copiedCode === sharedCashCode ? (
                           <>
@@ -1644,10 +1696,14 @@ export function ChatSidebar({
           {/* Public Chat Input */}
           <form
             onSubmit={handleSend}
-            className="p-3 border-t border-slate-200 dark:border-slate-800/80 bg-slate-50/80 dark:bg-[#0B0E14]/50 shrink-0 space-y-1.5"
+            className="p-3 border-t border-slate-200 dark:border-white/[0.08] bg-slate-50/80 dark:bg-[#06070A] shrink-0 space-y-1.5"
           >
-            {chatError && <p className="text-[11px] text-rose-600 dark:text-rose-400">{chatError}</p>}
-            {user ? (
+            {chatError && <p className="text-[11px] text-red-600 dark:text-red-400">{chatError}</p>}
+            {siteSettings?.chatEnabled === false && !user?.isAdmin ? (
+              <div className="w-full py-2 px-3 rounded-lg bg-amber-500/10 border border-amber-500/35 text-xs text-amber-800 dark:text-amber-300 text-center">
+                Public chatroom is paused by Admin. Support tab remains open.
+              </div>
+            ) : user ? (
               user.canChat ? (
                 <div className="flex items-center gap-2">
                   <input
@@ -1656,12 +1712,12 @@ export function ChatSidebar({
                     value={text}
                     onChange={(e) => setText(e.target.value)}
                     placeholder="Message player chat..."
-                    className="flex-1 bg-white dark:bg-[#131722] border border-slate-300 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+                    className="flex-1 bg-white dark:bg-[#0B0E16] border border-slate-300 dark:border-white/[0.08] rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
                   />
                   <button
                     type="submit"
                     disabled={sending || !text.trim()}
-                    className="p-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 disabled:opacity-40 cursor-pointer shrink-0"
+                    className="p-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white disabled:opacity-40 cursor-pointer shrink-0"
                     aria-label="Send message"
                   >
                     <Send className="w-4 h-4" />
@@ -1671,7 +1727,7 @@ export function ChatSidebar({
                 <button
                   type="button"
                   onClick={onGoToWallet}
-                  className="w-full py-2 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#1A202E] dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700/80 text-xs text-slate-700 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white cursor-pointer"
+                  className="w-full py-2 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#0B0E16] dark:hover:bg-white/[0.06] border border-slate-300 dark:border-white/[0.1] text-xs text-slate-700 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white cursor-pointer"
                 >
                   Deposit or fund wallet to unlock chat messaging
                 </button>
@@ -1680,7 +1736,7 @@ export function ChatSidebar({
               <button
                 type="button"
                 onClick={onRequireAuth}
-                className="w-full py-2 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#1A202E] dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700/80 text-xs text-slate-700 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white cursor-pointer"
+                className="w-full py-2 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#0B0E16] dark:hover:bg-white/[0.06] border border-slate-300 dark:border-white/[0.1] text-xs text-slate-700 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white cursor-pointer"
               >
                 Sign in with a funded wallet to chat
               </button>
@@ -1692,42 +1748,72 @@ export function ChatSidebar({
         <div className="flex-1 flex flex-col min-h-0">
           {!user ? (
             <div className="flex-1 flex flex-col items-center justify-center p-5 text-center gap-3">
-              <Headphones className="w-8 h-8 text-amber-600 dark:text-amber-400" />
+              <Headphones className="w-8 h-8 text-yellow-600 dark:text-yellow-400" />
               <div className="text-xs font-semibold text-slate-900 dark:text-white">Direct Support Chat</div>
               <p className="text-xs text-slate-600 dark:text-slate-400">
                 Sign in to message Admin &amp; Support privately about deposits, withdrawals, or
-                your account.
+                your account, or reach our Live Support desk directly on Telegram.
               </p>
-              <button
-                type="button"
-                onClick={onRequireAuth}
-                className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs cursor-pointer"
-              >
-                Sign In to Chat
-              </button>
+              <div className="flex flex-col w-full max-w-[220px] gap-2">
+                <button
+                  type="button"
+                  onClick={onRequireAuth}
+                  className="w-full px-4 py-2 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-semibold text-xs cursor-pointer"
+                >
+                  Sign In to Chat
+                </button>
+                <a
+                  href={
+                    siteSettings?.telegramUrl?.startsWith('https://')
+                      ? siteSettings.telegramUrl
+                      : 'https://t.me/Hourdrop'
+                  }
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-white font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <Headphones className="w-3.5 h-3.5" />
+                  <span>Live Support</span>
+                  <ExternalLink className="w-3 h-3 opacity-85" />
+                </a>
+              </div>
             </div>
           ) : (
             <>
               {user.isAdmin ? (
-                <div className="px-3 py-2 bg-slate-50 dark:bg-[#0B0E14] border-b border-slate-200 dark:border-slate-800 space-y-2 shrink-0">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-semibold text-amber-700 dark:text-amber-300">Direct Player Chat</span>
-                    {onOpenAdminPersonalChat && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenAdminPersonalChat(selectedAdminUserId)}
-                        className="text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+                <div className="px-3 py-2 bg-slate-50 dark:bg-[#06070A] border-b border-slate-200 dark:border-white/[0.08] space-y-2 shrink-0">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-semibold text-yellow-700 dark:text-yellow-300">Direct Player Chat</span>
+                    <div className="flex items-center gap-2">
+                      <a
+                        href={
+                          siteSettings?.telegramUrl?.startsWith('https://')
+                            ? siteSettings.telegramUrl
+                            : 'https://t.me/Hourdrop'
+                        }
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-sky-600 dark:text-sky-400 hover:underline font-medium"
                       >
-                        Open Full Inbox
-                      </button>
-                    )}
+                        Live Support <ExternalLink className="w-3 h-3" />
+                      </a>
+                      {onOpenAdminPersonalChat && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenAdminPersonalChat(selectedAdminUserId)}
+                          className="text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                        >
+                          Open Full Inbox
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <select
                     value={selectedAdminUserId}
                     onChange={(e) => setSelectedAdminUserId(e.target.value)}
-                    className="w-full bg-white dark:bg-[#131722] border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
+                    className="w-full bg-white dark:bg-[#0B0E16] border border-slate-300 dark:border-white/[0.1] rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
                   >
-                    {adminThreads.map((t) => (
+                    {safeAdminThreads.map((t) => (
                       <option key={t.userId} value={t.userId}>
                         {t.username} {t.unreadCount > 0 ? `(${t.unreadCount} new)` : ''}
                       </option>
@@ -1735,12 +1821,25 @@ export function ChatSidebar({
                   </select>
                 </div>
               ) : (
-                <div className="px-3 py-2 bg-slate-50 dark:bg-[#0B0E14] border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
-                  <div className="flex items-center gap-2 text-xs">
-                    <Shield className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                    <span className="font-semibold text-slate-900 dark:text-white">Personal Box · ADMIN</span>
+                <div className="px-3 py-2 bg-slate-50 dark:bg-[#06070A] border-b border-slate-200 dark:border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
+                  <div className="flex items-center gap-2 text-xs min-w-0">
+                    <Shield className="w-3.5 h-3.5 text-yellow-600 dark:text-yellow-400 shrink-0" />
+                    <span className="font-semibold text-slate-900 dark:text-white truncate">Personal Box · ADMIN</span>
                   </div>
-                  <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400">1-on-1 Direct</span>
+                  <a
+                    href={
+                      siteSettings?.telegramUrl?.startsWith('https://')
+                        ? siteSettings.telegramUrl
+                        : 'https://t.me/Hourdrop'
+                    }
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-[10px] font-semibold text-sky-700 dark:text-sky-300 whitespace-nowrap transition-colors shrink-0"
+                  >
+                    <Headphones className="w-3 h-3" />
+                    <span>Live Support</span>
+                    <ExternalLink className="w-2.5 h-2.5" />
+                  </a>
                 </div>
               )}
 
@@ -1764,14 +1863,14 @@ export function ChatSidebar({
                         <div
                           className={`max-w-[85%] px-3 py-2 rounded-xl text-xs leading-relaxed border ${
                             m.senderRole === 'admin'
-                              ? 'bg-amber-500/15 border-amber-500/40 text-slate-800 dark:text-slate-100'
-                              : 'bg-slate-100 dark:bg-[#1A202E] border-slate-200 dark:border-slate-700/80 text-slate-800 dark:text-slate-100'
+                              ? 'bg-yellow-400/15 border-yellow-400/40 text-slate-800 dark:text-slate-100'
+                              : 'bg-slate-100 dark:bg-white/[0.04] border-slate-200 dark:border-white/[0.08] text-slate-800 dark:text-slate-100'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2 mb-0.5">
                             <span
                               className={`text-[10px] font-mono font-semibold ${
-                                m.senderRole === 'admin' ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-600 dark:text-emerald-400'
+                                m.senderRole === 'admin' ? 'text-yellow-700 dark:text-yellow-300' : 'text-blue-600 dark:text-blue-400'
                               }`}
                             >
                               {m.senderRole === 'admin' ? 'ADMIN Support' : m.username}
@@ -1794,9 +1893,9 @@ export function ChatSidebar({
 
               <form
                 onSubmit={handleSendSupport}
-                className="p-3 border-t border-slate-200 dark:border-slate-800/80 bg-slate-50/80 dark:bg-[#0B0E14]/50 shrink-0 space-y-1.5"
+                className="p-3 border-t border-slate-200 dark:border-white/[0.08] bg-slate-50/80 dark:bg-[#06070A] shrink-0 space-y-1.5"
               >
-                {supportError && <p className="text-[11px] text-rose-600 dark:text-rose-400">{supportError}</p>}
+                {supportError && <p className="text-[11px] text-red-600 dark:text-red-400">{supportError}</p>}
                 <div className="flex items-center gap-2">
                   <input
                     type="text"
@@ -1808,12 +1907,12 @@ export function ChatSidebar({
                         ? `Message ${selectedAdminThread?.username || 'player'}...`
                         : 'Message Support privately...'
                     }
-                    className="flex-1 bg-white dark:bg-[#131722] border border-slate-300 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-amber-500"
+                    className="flex-1 bg-white dark:bg-[#0B0E16] border border-slate-300 dark:border-white/[0.08] rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-yellow-400"
                   />
                   <button
                     type="submit"
                     disabled={supportSending || !supportInput.trim()}
-                    className="p-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 disabled:opacity-40 cursor-pointer shrink-0"
+                    className="p-2 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 disabled:opacity-40 cursor-pointer shrink-0"
                     aria-label="Send support message"
                   >
                     <Send className="w-4 h-4" />
@@ -1830,9 +1929,11 @@ export function ChatSidebar({
   return (
     <>
       {/* Desktop docked sidebar */}
-      <div className="hidden lg:block w-[360px] shrink-0 h-[calc(100vh-65px)] sticky top-[65px]">
-        {content}
-      </div>
+      {desktopOpen && (
+        <div className="hidden lg:block w-[300px] xl:w-[320px] 2xl:w-[340px] shrink-0 h-[calc(100dvh-59px)] sticky top-[59px]">
+          {content}
+        </div>
+      )}
 
       {/* Mobile slide-over drawer */}
       {mobileOpen && (

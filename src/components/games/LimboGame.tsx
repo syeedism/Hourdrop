@@ -9,6 +9,7 @@ import { BetControls } from './BetControls';
 interface LimboGameProps {
   user: ClientUser | null;
   rates: RainConfig['rates'];
+  houseEdge?: number;
   onUserUpdate: (u: ClientUser) => void;
   onBetCompleted: (b: BetRecord) => void;
   onRequireAuth: () => void;
@@ -25,6 +26,7 @@ interface LimboRoundOutcome {
 export function LimboGame({
   user,
   rates,
+  houseEdge = 1,
   onUserUpdate,
   onBetCompleted,
   onRequireAuth,
@@ -48,11 +50,13 @@ export function LimboGame({
     };
   }, []);
 
+  const edgePct = Math.min(25, Math.max(0.1, Number(houseEdge) || 1));
+  const rtpPct = Math.round((100 - edgePct) * 100) / 100;
   const parsedTarget = Number(targetInput);
   const validTarget = Number.isFinite(parsedTarget)
     ? Math.min(1_000_000, Math.max(1.01, Math.round(parsedTarget * 100) / 100))
     : 2.0;
-  const winChance = Math.min(98.02, Math.max(0.0001, Math.round((99 / validTarget) * 10000) / 10000));
+  const winChance = Math.min(98.99, Math.max(0.0001, Math.round((rtpPct / validTarget) * 10000) / 10000));
   const numericBet = Number(betAmount) || 0;
   const projectedPayout = numericBet * validTarget;
 
@@ -147,27 +151,31 @@ export function LimboGame({
     <div className="flex flex-col gap-3.5">
       {/* Top Game Display Arena */}
       <div
-        className={`rounded-2xl border border-indigo-500/30 dark:border-indigo-500/25 p-4 sm:p-6 flex flex-col justify-between gap-5 min-h-[270px] relative overflow-hidden bg-gradient-to-b from-indigo-50 via-slate-50 to-white dark:bg-[radial-gradient(circle_at_50%_20%,rgba(99,102,241,0.18),rgba(15,23,42,0.94)_60%,#0B0E14_100%)] shadow-sm dark:shadow-none ${
+        className={`rounded-2xl border border-slate-200 dark:border-white/[0.08] p-4 sm:p-6 flex flex-col justify-between gap-5 min-h-[280px] relative overflow-hidden bg-white dark:bg-[#0E1324] ${
           lastOutcome && !lastOutcome.won ? 'animate-board-shake' : ''
         }`}
       >
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-16 left-1/3 w-56 h-56 rounded-full bg-indigo-400/15 dark:bg-indigo-400/10 blur-3xl animate-ambient-float"
+          className="pointer-events-none absolute -top-16 left-1/3 w-64 h-64 rounded-full bg-indigo-500/15 blur-3xl animate-ambient-float"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-16 right-1/4 w-56 h-56 rounded-full bg-cyan-500/12 blur-3xl animate-ambient-float"
         />
 
         {/* Top Bar: Game Header & Recent Multipliers */}
         <div className="relative z-10 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg bg-indigo-500/15 dark:bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center">
-              <Rocket className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-500 to-cyan-500 text-white flex items-center justify-center shadow-md shadow-indigo-500/25">
+              <Rocket className={`w-4 h-4 ${loading ? 'animate-rocket-hover' : ''}`} />
             </div>
             <div>
               <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
                 Limbo
               </span>
               <span className="ml-2 text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                99% RTP · 1.01x – 1,000,000x
+                {rtpPct.toFixed(1)}% RTP · 1.01x – 1,000,000x
               </span>
             </div>
           </div>
@@ -181,10 +189,10 @@ export function LimboGame({
               history.map((item) => (
                 <span
                   key={item.id}
-                  className={`px-2 py-0.5 rounded-md text-[11px] font-mono tabular-nums font-semibold border ${
+                  className={`px-2 py-0.5 rounded-lg text-[11px] font-mono tabular-nums font-semibold border ${
                     item.won
-                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
-                      : 'bg-slate-200/70 dark:bg-slate-800/80 border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                      ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-slate-100 dark:bg-[#090D1A] border-slate-300 dark:border-white/[0.08] text-slate-600 dark:text-slate-400'
                   }`}
                 >
                   {item.crashMultiplier.toFixed(2)}x
@@ -196,6 +204,29 @@ export function LimboGame({
 
         {/* Center Multiplier Telemetry Display */}
         <div className="relative z-10 flex flex-col items-center justify-center py-2 text-center">
+          <div className="mb-2 relative flex items-center justify-center">
+            {lastOutcome?.won && (
+              <span
+                key={`limbo-burst-${lastOutcome.id}`}
+                aria-hidden="true"
+                className="absolute inset-0 -m-3 rounded-2xl border-2 border-emerald-400/60 animate-win-burst pointer-events-none"
+              />
+            )}
+            <div
+              className={`w-12 h-12 rounded-2xl border flex items-center justify-center transition-all ${
+                loading
+                  ? 'bg-indigo-500/20 border-cyan-400/60 text-cyan-500 animate-rocket-hover shadow-lg shadow-cyan-500/25'
+                  : lastOutcome
+                    ? lastOutcome.won
+                      ? 'bg-emerald-500/15 border-emerald-400/60 text-emerald-500 shadow-lg shadow-emerald-500/20'
+                      : 'bg-rose-500/15 border-rose-500/50 text-rose-500'
+                    : 'bg-slate-100 dark:bg-[#090D1A] border-slate-200 dark:border-white/[0.08] text-indigo-500'
+              }`}
+            >
+              <Rocket className="w-6 h-6" />
+            </div>
+          </div>
+
           <span className="text-[11px] font-mono text-slate-600 dark:text-slate-400 uppercase tracking-wider">
             Target {validTarget.toFixed(2)}x · Win Chance {winChance.toFixed(2)}%
           </span>
@@ -204,9 +235,9 @@ export function LimboGame({
             className={`mt-1 text-5xl sm:text-6xl font-mono font-black tabular-nums tracking-tight animate-game-pop ${
               lastOutcome
                 ? lastOutcome.won
-                  ? 'text-emerald-600 dark:text-emerald-400 dark:drop-shadow-[0_0_16px_rgba(52,211,153,0.4)]'
-                  : 'text-rose-600 dark:text-rose-400 dark:drop-shadow-[0_0_16px_rgba(244,63,94,0.35)]'
-                : 'text-indigo-700 dark:text-indigo-300'
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-rose-600 dark:text-rose-400'
+                : 'text-indigo-600 dark:text-cyan-400'
             }`}
           >
             {displayMult.toFixed(2)}x
@@ -217,12 +248,12 @@ export function LimboGame({
               <div
                 className={`px-3.5 py-1 rounded-xl border text-xs font-mono tabular-nums font-semibold animate-game-pop ${
                   lastOutcome.won
-                    ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-800 dark:text-emerald-200'
-                    : 'bg-rose-500/15 border-rose-500/50 text-rose-800 dark:text-rose-200'
+                    ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-800 dark:text-emerald-200'
+                    : 'bg-rose-500/15 border-rose-500/50 text-rose-700 dark:text-rose-200'
                 }`}
               >
                 {lastOutcome.won
-                  ? `Won ${formatCryptoAmount(lastOutcome.payout, 'USDT')} USDT (Target ${lastOutcome.targetMultiplier.toFixed(2)}x cleared)`
+                  ? `Won ${formatCryptoAmount(lastOutcome.payout, 'USDT')} USDT · Cleared ${lastOutcome.targetMultiplier.toFixed(2)}x`
                   : `Crashed at ${lastOutcome.crashMultiplier.toFixed(2)}x · Below ${lastOutcome.targetMultiplier.toFixed(2)}x target`}
               </div>
             ) : (
@@ -239,14 +270,14 @@ export function LimboGame({
             <span>1.00x</span>
             <span>Target Threshold: {validTarget.toFixed(2)}x</span>
           </div>
-          <div className="h-2.5 rounded-full overflow-hidden bg-slate-200 dark:bg-[#0B0E14] border border-slate-300 dark:border-slate-800">
+          <div className="h-2.5 rounded-full overflow-hidden bg-slate-200 dark:bg-[#090D1A] border border-slate-300 dark:border-white/[0.08]">
             <div
               className={`h-full transition-all duration-300 ${
                 lastOutcome
                   ? lastOutcome.won
-                    ? 'bg-gradient-to-r from-emerald-500 to-teal-400'
-                    : 'bg-gradient-to-r from-rose-500 to-orange-400'
-                  : 'bg-gradient-to-r from-indigo-500 to-cyan-400'
+                    ? 'bg-gradient-to-r from-emerald-500 to-cyan-400'
+                    : 'bg-gradient-to-r from-rose-500 to-pink-500'
+                  : 'bg-gradient-to-r from-indigo-500 via-cyan-500 to-emerald-400'
               }`}
               style={{ width: `${progressRatio}%` }}
             />
@@ -255,7 +286,7 @@ export function LimboGame({
       </div>
 
       {/* Bottom Game Control Panel */}
-      <div className="bg-white dark:bg-gradient-to-b dark:from-[#151b2b] dark:to-[#101522] border border-indigo-500/30 dark:border-indigo-500/25 rounded-2xl p-3.5 sm:p-4 shadow-sm dark:shadow-xl">
+      <div className="bg-white dark:bg-[#0E1324] border border-slate-200 dark:border-white/[0.08] rounded-2xl p-3.5 sm:p-4">
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_210px] gap-3.5 items-end">
           <BetControls
             user={user}
@@ -273,7 +304,7 @@ export function LimboGame({
               <div>
                 <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400 mb-1">
                   <span>Target Multiplier</span>
-                  <span className="font-mono text-indigo-600 dark:text-indigo-400">x</span>
+                  <span className="font-mono text-cyan-600 dark:text-cyan-400">x</span>
                 </div>
                 <input
                   type="number"
@@ -283,20 +314,20 @@ export function LimboGame({
                   disabled={loading}
                   value={targetInput}
                   onChange={(e) => setTargetInput(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-[#0B0E14] border border-slate-300 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm font-mono tabular-nums font-bold text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                  className="w-full bg-slate-50 dark:bg-[#090D1A] border border-slate-300 dark:border-white/[0.1] rounded-lg px-2.5 py-1.5 text-xs sm:text-sm font-mono tabular-nums font-bold text-slate-900 dark:text-white focus:outline-none focus:border-cyan-500"
                 />
               </div>
 
-              <div className="bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 flex flex-col justify-center">
+              <div className="bg-slate-50 dark:bg-[#090D1A] border border-slate-200 dark:border-white/[0.08] rounded-lg px-2.5 py-1.5 flex flex-col justify-center">
                 <div className="flex justify-between text-[10px] text-slate-600 dark:text-slate-400">
                   <span>Chance</span>
-                  <span className="font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400">
+                  <span className="font-mono tabular-nums font-semibold text-cyan-600 dark:text-cyan-400">
                     {winChance.toFixed(2)}%
                   </span>
                 </div>
                 <div className="flex justify-between text-[10px] text-slate-600 dark:text-slate-400 mt-0.5">
                   <span>Payout</span>
-                  <span className="font-mono tabular-nums font-semibold text-amber-600 dark:text-amber-400">
+                  <span className="font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400">
                     {formatCryptoAmount(projectedPayout, 'USDT')}
                   </span>
                 </div>
@@ -312,8 +343,8 @@ export function LimboGame({
                   onClick={() => setTargetInput(preset.toFixed(2))}
                   className={`py-1 text-[11px] font-mono font-semibold rounded-lg border transition-colors cursor-pointer ${
                     Math.abs(validTarget - preset) < 0.005
-                      ? 'bg-indigo-500/15 dark:bg-indigo-500/20 border-indigo-500 dark:border-indigo-400 text-indigo-700 dark:text-indigo-300'
-                      : 'bg-slate-50 dark:bg-[#0B0E14] border-slate-300 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      ? 'bg-gradient-to-r from-indigo-600 to-cyan-600 text-white border-cyan-400/50'
+                      : 'bg-slate-50 dark:bg-[#090D1A] border-slate-300 dark:border-white/[0.08] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   } disabled:opacity-50`}
                 >
                   {preset}x
@@ -332,7 +363,7 @@ export function LimboGame({
               type="button"
               disabled={loading}
               onClick={handlePlay}
-              className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-indigo-500 to-emerald-400 hover:brightness-110 text-white dark:text-slate-950 font-bold text-xs sm:text-sm transition-all shadow-lg disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-indigo-500 to-cyan-500 hover:from-indigo-400 hover:to-cyan-400 text-white font-bold text-xs sm:text-sm transition-all shadow-lg shadow-indigo-500/25 disabled:opacity-50 cursor-pointer whitespace-nowrap"
             >
               {loading ? 'Launching...' : user ? 'Play Limbo' : 'Sign In to Play'}
             </button>

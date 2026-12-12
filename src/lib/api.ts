@@ -1,3 +1,5 @@
+import { getCurrentFirebaseIdToken } from './firebase';
+
 let authTokenMemory: string | null = null;
 let unauthorizedResumeHandler: (() => Promise<boolean>) | null = null;
 let activeResumePromise: Promise<boolean> | null = null;
@@ -21,6 +23,7 @@ function isAuthLifecyclePath(path: string): boolean {
     path.startsWith('/api/auth/google') ||
     path.startsWith('/api/auth/verify-2fa') ||
     path.startsWith('/api/auth/firebase-resume') ||
+    path.startsWith('/api/auth/logout') ||
     path.startsWith('/api/bootstrap')
   );
 }
@@ -39,7 +42,7 @@ export async function apiRequest<T>(
   path: string,
   options: RequestInit = {}
 ): Promise<T> {
-  const buildHeaders = (): Headers => {
+  const buildHeaders = async (forceRefreshToken = false): Promise<Headers> => {
     const headers = new Headers(options.headers || {});
     if (!headers.has('Content-Type') && options.body) {
       headers.set('Content-Type', 'application/json');
@@ -47,20 +50,28 @@ export async function apiRequest<T>(
     if (authTokenMemory) {
       headers.set('Authorization', `Bearer ${authTokenMemory}`);
     }
+    if (!headers.has('X-Firebase-Id-Token')) {
+      const fbToken = await getCurrentFirebaseIdToken(forceRefreshToken).catch(() => null);
+      if (fbToken) {
+        headers.set('X-Firebase-Id-Token', fbToken);
+      }
+    }
     return headers;
   };
 
   let res = await fetch(path, {
     ...options,
-    headers: buildHeaders(),
+    credentials: 'include',
+    headers: await buildHeaders(false),
   });
 
   if (res.status === 401 && !isAuthLifecyclePath(path) && unauthorizedResumeHandler) {
     const resumed = await runSingleFlightResume().catch(() => false);
-    if (resumed && authTokenMemory) {
+    if (resumed) {
       res = await fetch(path, {
         ...options,
-        headers: buildHeaders(),
+        credentials: 'include',
+        headers: await buildHeaders(true),
       });
     }
   }

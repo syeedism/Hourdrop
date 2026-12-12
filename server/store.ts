@@ -1,13 +1,15 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import crypto from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import type {
+  AnnouncementCtaTarget,
+  AnnouncementTone,
   BotUserRecord,
   Currency,
   DepositCurrencyConfig,
+  GameHouseEdges,
+  GameType,
   PromoBannerConfig,
   RainRound,
+  SiteSettings,
   StoreState,
   TransactionRecord,
   TriviaDropRecord,
@@ -21,11 +23,11 @@ import {
   generateServerSeed,
   sha256Hex,
 } from './cryptoUtils.ts';
-import { fetchPublicPlatformStateFromFirestore } from './firestoreRest.ts';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.resolve(__dirname, '..', '.data');
-const STORE_PATH = path.join(DATA_DIR, 'valence-store.json');
+import {
+  fetchAllSnapshotFromDb,
+  savePlatformStateDb,
+  seedInitialStateToDb,
+} from '../src/db/repository.ts';
 
 export const ADMIN_EMAIL = 'syeedly@gmail.com';
 export const SERVER_BOOT_ID = `boot_${crypto.randomUUID().slice(0, 12)}`;
@@ -34,7 +36,262 @@ export const DEFAULT_PROMO_BANNER_ID = 'bnr_valence_wallet_first';
 
 export const DEFAULT_USDT_ERC20_ID = 'depcur_usdt_erc20';
 export const DEFAULT_USDT_BEP20_ID = 'depcur_usdt_bep20';
-const PREVIOUS_DEFAULT_USDT_ADDRESS = '0xb4699ce31109b39dc5c90c1e14d85dbaaeeefe87';
+
+export const ALL_GAME_TYPES: GameType[] = [
+  'mines',
+  'dice',
+  'tower',
+  'blackjack',
+  'baccarat',
+  'limbo',
+  'keno',
+  'crash',
+  'slide',
+  'color_game',
+];
+
+export const DEFAULT_GAME_HOUSE_EDGES: Record<GameType, number> = {
+  mines: 1,
+  dice: 1,
+  tower: 1,
+  blackjack: 0.5,
+  baccarat: 1,
+  limbo: 1,
+  keno: 1,
+  crash: 1,
+  slide: 1,
+  color_game: 1,
+};
+
+export function sanitizeGameHouseEdges(
+  input: unknown,
+  base?: GameHouseEdges
+): Record<GameType, number> {
+  const result: Record<GameType, number> = { ...DEFAULT_GAME_HOUSE_EDGES };
+  if (base && typeof base === 'object') {
+    for (const g of ALL_GAME_TYPES) {
+      const val = Number(base[g]);
+      if (Number.isFinite(val) && val >= 0.1 && val <= 25) {
+        result[g] = Math.round(val * 100) / 100;
+      }
+    }
+  }
+  if (input && typeof input === 'object') {
+    const rec = input as Record<string, unknown>;
+    for (const g of ALL_GAME_TYPES) {
+      const val = Number(rec[g]);
+      if (Number.isFinite(val) && val >= 0.1 && val <= 25) {
+        result[g] = Math.round(val * 100) / 100;
+      }
+    }
+  }
+  return result;
+}
+
+export const DEFAULT_SITE_SETTINGS: SiteSettings = {
+  siteName: 'Valence',
+  heroHeadline: 'Zero-Wager Vault. Instant Provably Fair Play.',
+  heroSubtitle:
+    'Withdraw deposited Main Wallet USDT anytime with 0x wagering, alongside isolated Rain & Bonus wallets and real-time hourly drops.',
+  heroCtaLabel: 'Explore Games',
+  footerTagline: 'Valence · Provably Fair USDT Casino & 3-Wallet Vault',
+  announcementEnabled: false,
+  announcementText: '',
+  announcementTone: 'emerald',
+  announcementCtaLabel: 'Open Wallet',
+  announcementCtaTarget: 'wallet',
+  maintenanceMode: false,
+  maintenanceMessage:
+    'Platform maintenance is currently in progress. Gaming and cashier actions are temporarily paused.',
+  registrationsOpen: true,
+  chatEnabled: true,
+  botsEnabled: true,
+  cashCodesEnabled: true,
+  depositsEnabled: true,
+  withdrawalsEnabled: true,
+  minWithdrawalUsd: 1,
+  maxWithdrawalUsd: 50_000,
+  requireKycForWithdrawal: false,
+  disabledGames: [],
+  minBetUsdt: 0.01,
+  maxBetUsdt: 10_000,
+  maxPayoutUsdt: 250_000,
+  welcomeBonusEnabled: false,
+  welcomeBonusUsdt: 5,
+  welcomeBonusWallet: 'bonus',
+  welcomeBonusWagerMult: 3,
+  supportEmail: 'support@valence.casino',
+  telegramUrl: 'https://t.me/Hourdrop',
+  discordUrl: '',
+  xUrl: '',
+  emailDepositAlertsEnabled: true,
+  emailWithdrawAlertsEnabled: true,
+  emailPromotionsEnabled: true,
+  emailAutoPromoOnBanner: true,
+};
+
+export function sanitizeExternalUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim().slice(0, 240);
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return '';
+}
+
+export function sanitizeSiteSettings(
+  input: unknown,
+  base: SiteSettings = DEFAULT_SITE_SETTINGS
+): SiteSettings {
+  const prev = { ...DEFAULT_SITE_SETTINGS, ...base };
+  if (!input || typeof input !== 'object') {
+    return prev;
+  }
+  const r = input as Record<string, unknown>;
+  const validTones: AnnouncementTone[] = ['emerald', 'cyan', 'amber', 'rose'];
+  const validCtaTargets: AnnouncementCtaTarget[] = ['none', 'wallet', 'rain', 'games'];
+
+  const minWd =
+    typeof r.minWithdrawalUsd === 'number' && Number.isFinite(r.minWithdrawalUsd)
+      ? Math.max(0.1, Math.min(100_000, Number(r.minWithdrawalUsd.toFixed(2))))
+      : prev.minWithdrawalUsd;
+  const maxWdRaw =
+    typeof r.maxWithdrawalUsd === 'number' && Number.isFinite(r.maxWithdrawalUsd)
+      ? Math.max(1, Math.min(1_000_000, Number(r.maxWithdrawalUsd.toFixed(2))))
+      : prev.maxWithdrawalUsd;
+  const maxWd = Math.max(minWd, maxWdRaw);
+
+  const minBet =
+    typeof r.minBetUsdt === 'number' && Number.isFinite(r.minBetUsdt)
+      ? Math.max(0.01, Math.min(10_000, Number(r.minBetUsdt.toFixed(2))))
+      : prev.minBetUsdt;
+  const maxBetRaw =
+    typeof r.maxBetUsdt === 'number' && Number.isFinite(r.maxBetUsdt)
+      ? Math.max(0.1, Math.min(1_000_000, Number(r.maxBetUsdt.toFixed(2))))
+      : prev.maxBetUsdt;
+  const maxBet = Math.max(minBet, maxBetRaw);
+
+  const maxPayout =
+    typeof r.maxPayoutUsdt === 'number' && Number.isFinite(r.maxPayoutUsdt)
+      ? Math.max(1, Math.min(10_000_000, Number(r.maxPayoutUsdt.toFixed(2))))
+      : prev.maxPayoutUsdt;
+
+  const welcomeAmt =
+    typeof r.welcomeBonusUsdt === 'number' && Number.isFinite(r.welcomeBonusUsdt)
+      ? Math.max(0, Math.min(10_000, Number(r.welcomeBonusUsdt.toFixed(2))))
+      : prev.welcomeBonusUsdt;
+
+  const welcomeMult =
+    typeof r.welcomeBonusWagerMult === 'number' && Number.isFinite(r.welcomeBonusWagerMult)
+      ? Math.max(0, Math.min(100, Number(r.welcomeBonusWagerMult.toFixed(2))))
+      : prev.welcomeBonusWagerMult;
+
+  const validGamesSet = new Set<GameType>(ALL_GAME_TYPES);
+  const disabledGames = Array.isArray(r.disabledGames)
+    ? Array.from(
+        new Set(
+          r.disabledGames.filter(
+            (g): g is GameType => typeof g === 'string' && validGamesSet.has(g as GameType)
+          )
+        )
+      )
+    : prev.disabledGames;
+
+  return {
+    siteName:
+      typeof r.siteName === 'string' && r.siteName.trim()
+        ? r.siteName.trim().slice(0, 32)
+        : prev.siteName,
+    heroHeadline:
+      typeof r.heroHeadline === 'string' && r.heroHeadline.trim()
+        ? r.heroHeadline.trim().slice(0, 120)
+        : prev.heroHeadline,
+    heroSubtitle:
+      typeof r.heroSubtitle === 'string' && r.heroSubtitle.trim()
+        ? r.heroSubtitle.trim().slice(0, 240)
+        : prev.heroSubtitle,
+    heroCtaLabel:
+      typeof r.heroCtaLabel === 'string' && r.heroCtaLabel.trim()
+        ? r.heroCtaLabel.trim().slice(0, 36)
+        : prev.heroCtaLabel,
+    footerTagline:
+      typeof r.footerTagline === 'string' && r.footerTagline.trim()
+        ? r.footerTagline.trim().slice(0, 140)
+        : prev.footerTagline,
+    announcementEnabled:
+      typeof r.announcementEnabled === 'boolean' ? r.announcementEnabled : prev.announcementEnabled,
+    announcementText:
+      typeof r.announcementText === 'string'
+        ? r.announcementText.trim().slice(0, 200)
+        : prev.announcementText,
+    announcementTone: validTones.includes(r.announcementTone as AnnouncementTone)
+      ? (r.announcementTone as AnnouncementTone)
+      : prev.announcementTone,
+    announcementCtaLabel:
+      typeof r.announcementCtaLabel === 'string'
+        ? r.announcementCtaLabel.trim().slice(0, 32)
+        : prev.announcementCtaLabel,
+    announcementCtaTarget: validCtaTargets.includes(r.announcementCtaTarget as AnnouncementCtaTarget)
+      ? (r.announcementCtaTarget as AnnouncementCtaTarget)
+      : prev.announcementCtaTarget,
+    maintenanceMode:
+      typeof r.maintenanceMode === 'boolean' ? r.maintenanceMode : prev.maintenanceMode,
+    maintenanceMessage:
+      typeof r.maintenanceMessage === 'string' && r.maintenanceMessage.trim()
+        ? r.maintenanceMessage.trim().slice(0, 240)
+        : prev.maintenanceMessage,
+    registrationsOpen:
+      typeof r.registrationsOpen === 'boolean' ? r.registrationsOpen : prev.registrationsOpen,
+    chatEnabled: typeof r.chatEnabled === 'boolean' ? r.chatEnabled : prev.chatEnabled,
+    botsEnabled: typeof r.botsEnabled === 'boolean' ? r.botsEnabled : prev.botsEnabled,
+    cashCodesEnabled:
+      typeof r.cashCodesEnabled === 'boolean' ? r.cashCodesEnabled : prev.cashCodesEnabled,
+    depositsEnabled:
+      typeof r.depositsEnabled === 'boolean' ? r.depositsEnabled : prev.depositsEnabled,
+    withdrawalsEnabled:
+      typeof r.withdrawalsEnabled === 'boolean' ? r.withdrawalsEnabled : prev.withdrawalsEnabled,
+    minWithdrawalUsd: minWd,
+    maxWithdrawalUsd: maxWd,
+    requireKycForWithdrawal:
+      typeof r.requireKycForWithdrawal === 'boolean'
+        ? r.requireKycForWithdrawal
+        : prev.requireKycForWithdrawal,
+    disabledGames,
+    minBetUsdt: minBet,
+    maxBetUsdt: maxBet,
+    maxPayoutUsdt: maxPayout,
+    welcomeBonusEnabled:
+      typeof r.welcomeBonusEnabled === 'boolean'
+        ? r.welcomeBonusEnabled
+        : prev.welcomeBonusEnabled,
+    welcomeBonusUsdt: welcomeAmt,
+    welcomeBonusWallet: r.welcomeBonusWallet === 'main' ? 'main' : prev.welcomeBonusWallet,
+    welcomeBonusWagerMult: welcomeMult,
+    supportEmail:
+      typeof r.supportEmail === 'string'
+        ? r.supportEmail.trim().slice(0, 120)
+        : prev.supportEmail,
+    telegramUrl:
+      r.telegramUrl !== undefined ? sanitizeExternalUrl(r.telegramUrl) : prev.telegramUrl,
+    discordUrl: r.discordUrl !== undefined ? sanitizeExternalUrl(r.discordUrl) : prev.discordUrl,
+    xUrl: r.xUrl !== undefined ? sanitizeExternalUrl(r.xUrl) : prev.xUrl,
+    emailDepositAlertsEnabled:
+      typeof r.emailDepositAlertsEnabled === 'boolean'
+        ? r.emailDepositAlertsEnabled
+        : prev.emailDepositAlertsEnabled,
+    emailWithdrawAlertsEnabled:
+      typeof r.emailWithdrawAlertsEnabled === 'boolean'
+        ? r.emailWithdrawAlertsEnabled
+        : prev.emailWithdrawAlertsEnabled,
+    emailPromotionsEnabled:
+      typeof r.emailPromotionsEnabled === 'boolean'
+        ? r.emailPromotionsEnabled
+        : prev.emailPromotionsEnabled,
+    emailAutoPromoOnBanner:
+      typeof r.emailAutoPromoOnBanner === 'boolean'
+        ? r.emailAutoPromoOnBanner
+        : prev.emailAutoPromoOnBanner,
+  };
+}
 
 export function createDefaultDepositCurrencies(now = Date.now()): DepositCurrencyConfig[] {
   return [
@@ -307,6 +564,8 @@ function createInitialStore(): StoreState {
       wagerRainLookbackDays: 7,
       wagerRainIntervalMinutes: 60,
       wagerRainJoinWindowMinutes: 5,
+      gameHouseEdges: { ...DEFAULT_GAME_HOUSE_EDGES },
+      siteSettings: { ...DEFAULT_SITE_SETTINGS },
       rates: {
         USDT: 1,
       },
@@ -316,6 +575,7 @@ function createInitialStore(): StoreState {
     cashCodes: [],
     coinDrops: [],
     triviaDrops: [],
+    wagerRaces: [],
     defaultPromoSeeded: true,
     defaultBotsSeeded: true,
     rainCycleV2Migrated: true,
@@ -328,467 +588,165 @@ function createInitialStore(): StoreState {
     nextWagerRainAt: now + 60 * 60_000,
     wagerRainHistory: [],
     adminLogs: [],
+    emailLogs: [],
   };
 }
 
-let storeRestoredFromDisk = false;
+export const store: StoreState = createInitialStore();
 
-function loadStore(): StoreState {
-  try {
-    if (fs.existsSync(STORE_PATH)) {
-      const raw = fs.readFileSync(STORE_PATH, 'utf8');
-      const parsed = JSON.parse(raw) as StoreState & {
-        promoBanner?: Partial<PromoBannerConfig>;
-        rainConfig?: {
-          rates?: { BTC?: number; ETH?: number; USDT?: number };
-          payoutCurrency?: string;
-          maxClaimUsd?: number;
-        };
+let dbLoaded = false;
+let dbLoadPromise: Promise<void> | null = null;
+
+export function isDbLoaded(): boolean {
+  return dbLoaded;
+}
+
+export async function persistPlatformStateNow(): Promise<void> {
+  if (!dbLoaded) return;
+  await savePlatformStateDb({
+    rainConfig: store.rainConfig,
+    nextRainAt: store.nextRainAt,
+    nextWagerRainAt: store.nextWagerRainAt,
+    pinnedChatMessageId: store.pinnedChatMessageId ?? null,
+    flags: {
+      defaultPromoSeeded: Boolean(store.defaultPromoSeeded),
+      defaultBotsSeeded: Boolean(store.defaultBotsSeeded),
+      rainCycleV2Migrated: Boolean(store.rainCycleV2Migrated),
+      defaultUsdtAddressV2Migrated: Boolean(store.defaultUsdtAddressV2Migrated),
+      wagerRainSeeded: Boolean(store.wagerRainSeeded),
+    },
+  });
+}
+
+async function performInitialDbLoad(): Promise<void> {
+  const snapshot = await fetchAllSnapshotFromDb();
+
+  if (!snapshot.hasPlatformRow) {
+    const initialRounds: RainRound[] = [];
+    if (store.currentRainRound) initialRounds.push(store.currentRainRound);
+    if (store.currentWagerRainRound) initialRounds.push(store.currentWagerRainRound);
+
+    await seedInitialStateToDb({
+      rainConfig: store.rainConfig,
+      nextRainAt: store.nextRainAt,
+      nextWagerRainAt: store.nextWagerRainAt,
+      pinnedChatMessageId: store.pinnedChatMessageId ?? null,
+      flags: {
+        defaultPromoSeeded: true,
+        defaultBotsSeeded: true,
+        rainCycleV2Migrated: true,
+        defaultUsdtAddressV2Migrated: true,
+        wagerRainSeeded: true,
+      },
+      bots: Object.values(store.bots),
+      promoBanners: store.promoBanners,
+      depositCurrencies: store.depositCurrencies,
+      rainRounds: initialRounds,
+      chatMessages: store.chatMessages,
+    });
+    dbLoaded = true;
+    return;
+  }
+
+  const pRow = snapshot.platformRow!;
+  store.rainConfig = {
+    ...store.rainConfig,
+    ...pRow.rainConfig,
+    gameHouseEdges: sanitizeGameHouseEdges(
+      pRow.rainConfig.gameHouseEdges,
+      store.rainConfig.gameHouseEdges
+    ),
+    siteSettings: sanitizeSiteSettings(
+      pRow.rainConfig.siteSettings,
+      store.rainConfig.siteSettings || DEFAULT_SITE_SETTINGS
+    ),
+    payoutCurrency: 'USDT',
+    rates: { USDT: 1 },
+  };
+  store.nextRainAt = pRow.nextRainAtMs || Date.now() + 60 * 60_000;
+  store.nextWagerRainAt = pRow.nextWagerRainAtMs || Date.now() + 60 * 60_000;
+  store.pinnedChatMessageId = pRow.pinnedChatMessageId ?? null;
+
+  store.users = {};
+  store.emailIndex = {};
+  store.usernameIndex = {};
+  for (const u of snapshot.users) {
+    store.users[u.id] = u;
+    store.emailIndex[u.email.toLowerCase()] = u.id;
+    store.usernameIndex[u.username.toLowerCase()] = u.id;
+  }
+
+  if (snapshot.bots.length > 0) {
+    const nextBots: Record<string, BotUserRecord> = {};
+    for (const b of snapshot.bots) {
+      nextBots[b.id] = {
+        ...b,
+        avatarUrl: b.avatarUrl || pickRandomBotAvatar(),
       };
-      if (parsed && typeof parsed === 'object' && parsed.users) {
-        const legacyRates = parsed.rainConfig?.rates || {};
-        const btcRate = typeof legacyRates.BTC === 'number' && legacyRates.BTC > 0 ? legacyRates.BTC : 94500;
-        const ethRate = typeof legacyRates.ETH === 'number' && legacyRates.ETH > 0 ? legacyRates.ETH : 3420;
-
-        if (!parsed.bots) {
-          parsed.bots = {};
-        }
-        if (!Array.isArray(parsed.supportMessages)) {
-          parsed.supportMessages = [];
-        }
-        if (parsed.pinnedChatMessageId === undefined) {
-          parsed.pinnedChatMessageId = null;
-        }
-        if (parsed.rainConfig) {
-          if (parsed.rainConfig.maxClaimUsd == null) {
-            parsed.rainConfig.maxClaimUsd = 1;
-          }
-          if (!parsed.rainCycleV2Migrated) {
-            if (parsed.rainConfig.claimWindowMinutes === 15) {
-              parsed.rainConfig.claimWindowMinutes = 5;
-            }
-            if (!parsed.rainConfig.dropIntervalMinutes || parsed.rainConfig.dropIntervalMinutes < 1) {
-              parsed.rainConfig.dropIntervalMinutes = 60;
-            }
-            parsed.rainCycleV2Migrated = true;
-          }
-          parsed.rainConfig.payoutCurrency = 'USDT';
-          parsed.rainConfig.rates = { USDT: 1 };
-          if (typeof parsed.rainConfig.wagerRainEnabled !== 'boolean') {
-            parsed.rainConfig.wagerRainEnabled = true;
-          }
-          if (!Number.isFinite(parsed.rainConfig.wagerRainPotUsd) || parsed.rainConfig.wagerRainPotUsd <= 0) {
-            parsed.rainConfig.wagerRainPotUsd = 5;
-          }
-          if (!Number.isFinite(parsed.rainConfig.wagerRainMinWagerUsd) || parsed.rainConfig.wagerRainMinWagerUsd < 0) {
-            parsed.rainConfig.wagerRainMinWagerUsd = 1000;
-          }
-          if (!Number.isFinite(parsed.rainConfig.wagerRainMinOdd) || parsed.rainConfig.wagerRainMinOdd < 1.01) {
-            parsed.rainConfig.wagerRainMinOdd = 1.2;
-          }
-          if (!Number.isFinite(parsed.rainConfig.wagerRainLookbackDays) || parsed.rainConfig.wagerRainLookbackDays < 1) {
-            parsed.rainConfig.wagerRainLookbackDays = 7;
-          }
-          if (!Number.isFinite(parsed.rainConfig.wagerRainIntervalMinutes) || parsed.rainConfig.wagerRainIntervalMinutes < 1) {
-            parsed.rainConfig.wagerRainIntervalMinutes = 60;
-          }
-          if (!Number.isFinite(parsed.rainConfig.wagerRainJoinWindowMinutes) || parsed.rainConfig.wagerRainJoinWindowMinutes < 1) {
-            parsed.rainConfig.wagerRainJoinWindowMinutes = 5;
-          }
-        }
-        if (parsed.currentRainRound) {
-          parsed.currentRainRound.rainType = parsed.currentRainRound.rainType || 'balance';
-          if (parsed.currentRainRound.maxClaimUsd == null) {
-            parsed.currentRainRound.maxClaimUsd = parsed.rainConfig?.maxClaimUsd ?? 1;
-          }
-          parsed.currentRainRound.payoutCurrency = 'USDT';
-          if (!Array.isArray(parsed.currentRainRound.participants)) {
-            parsed.currentRainRound.participants = [];
-          }
-          if (parsed.currentRainRound.joinWindowMinutes == null) {
-            parsed.currentRainRound.joinWindowMinutes =
-              parsed.rainConfig?.claimWindowMinutes ?? 5;
-          }
-        }
-        if (Array.isArray(parsed.rainHistory)) {
-          for (const r of parsed.rainHistory) {
-            r.rainType = r.rainType || 'balance';
-            r.payoutCurrency = 'USDT';
-            if (!Array.isArray(r.participants)) {
-              r.participants = [];
-            }
-          }
-        }
-        if (!Array.isArray(parsed.wagerRainHistory)) {
-          parsed.wagerRainHistory = [];
-        }
-        for (const r of parsed.wagerRainHistory) {
-          r.rainType = 'wager';
-          r.payoutCurrency = 'USDT';
-          if (!Array.isArray(r.participants)) r.participants = [];
-        }
-        if (!Array.isArray(parsed.cashCodes)) {
-          parsed.cashCodes = [];
-        }
-        if (!Array.isArray(parsed.coinDrops)) {
-          parsed.coinDrops = [];
-        }
-        if (!Array.isArray(parsed.triviaDrops)) {
-          parsed.triviaDrops = [];
-        }
-
-        // Migrate single promoBanner -> promoBanners array
-        if (!Array.isArray(parsed.promoBanners)) {
-          parsed.promoBanners = [];
-          if (parsed.promoBanner && parsed.promoBanner.enabled && parsed.promoBanner.title) {
-            parsed.promoBanners.push({
-              id: `bnr_${crypto.randomUUID().replace(/-/g, '').slice(0, 10)}`,
-              enabled: true,
-              badge: parsed.promoBanner.badge || 'DEPOSIT BONUS',
-              title: parsed.promoBanner.title,
-              subtitle: parsed.promoBanner.subtitle || '',
-              ctaText: parsed.promoBanner.ctaText || 'Deposit Now',
-              ctaTarget: parsed.promoBanner.ctaTarget || 'wallet',
-              accentColor:
-                parsed.promoBanner.accentColor === 'aurora'
-                  ? 'aurora'
-                  : parsed.promoBanner.accentColor === 'amber'
-                  ? 'amber'
-                  : 'emerald',
-              createdAt: parsed.promoBanner.updatedAt || Date.now(),
-              updatedAt: parsed.promoBanner.updatedAt || Date.now(),
-            });
-          }
-        }
-        delete parsed.promoBanner;
-
-        if (!parsed.defaultPromoSeeded && parsed.promoBanners.length === 0) {
-          parsed.promoBanners.unshift(createDefaultPromoBanner(Date.now()));
-        }
-        parsed.defaultPromoSeeded = true;
-
-        if (!parsed.defaultBotsSeeded) {
-          const takenNames = new Set(Object.keys(parsed.usernameIndex || {}));
-          parsed.bots = seedMissingDefaultBots(parsed.bots || {}, takenNames, Date.now());
-          parsed.defaultBotsSeeded = true;
-        }
-
-        // Backfill missing bot avatars across bots, recent chat messages, and rain records
-        let botAvatarIdx = 0;
-        for (const bot of Object.values(parsed.bots || {})) {
-          if (!bot.avatarUrl) {
-            bot.avatarUrl = BOT_AVATAR_POOL[botAvatarIdx % BOT_AVATAR_POOL.length];
-          }
-          botAvatarIdx++;
-        }
-        for (const m of parsed.chatMessages || []) {
-          if (!m.avatarUrl && parsed.bots?.[m.userId]?.avatarUrl) {
-            m.avatarUrl = parsed.bots[m.userId].avatarUrl;
-          }
-        }
-        for (const rnd of [
-          parsed.currentRainRound,
-          parsed.currentWagerRainRound,
-          ...(parsed.rainHistory || []),
-          ...(parsed.wagerRainHistory || []),
-        ]) {
-          if (!rnd) continue;
-          for (const p of rnd.participants || []) {
-            if (!p.avatarUrl && p.isBot && parsed.bots?.[p.userId]?.avatarUrl) {
-              p.avatarUrl = parsed.bots[p.userId].avatarUrl;
-            }
-          }
-          for (const c of rnd.claims || []) {
-            if (!c.avatarUrl && parsed.bots?.[c.userId]?.avatarUrl) {
-              c.avatarUrl = parsed.bots[c.userId].avatarUrl;
-            }
-          }
-        }
-
-        parsed.depositCurrencies = ensureDefaultDepositCurrencies(parsed.depositCurrencies, Date.now());
-        if (!parsed.defaultUsdtAddressV2Migrated) {
-          for (const c of parsed.depositCurrencies) {
-            if (
-              (c.id === DEFAULT_USDT_ERC20_ID || c.id === DEFAULT_USDT_BEP20_ID) &&
-              (!c.address || c.address.toLowerCase() === PREVIOUS_DEFAULT_USDT_ADDRESS.toLowerCase())
-            ) {
-              c.address = DEFAULT_USDT_DEPOSIT_ADDRESS;
-              c.updatedAt = Date.now();
-            }
-          }
-        }
-
-        // Migrate users to 3 separate USDT wallets: main, rain, bonus + ERC20/BEP20 deposit addresses
-        for (const u of Object.values(parsed.users)) {
-          const legacyBal = u.balances as unknown as { BTC?: number; ETH?: number; USDT?: number };
-          const convertedUsdt =
-            (legacyBal?.USDT || 0) +
-            (legacyBal?.BTC || 0) * btcRate +
-            (legacyBal?.ETH || 0) * ethRate;
-          u.balances = { USDT: roundCrypto('USDT', convertedUsdt) };
-          u.rainBalanceUsdt = roundCrypto('USDT', u.rainBalanceUsdt ?? 0);
-          u.bonusBalanceUsdt = roundCrypto('USDT', u.bonusBalanceUsdt ?? 0);
-
-          const legacyAddrs = u.depositAddresses as unknown as {
-            ERC20?: string;
-            BEP20?: string;
-            USDT?: string;
-          };
-          const oldAutoUsdt = `0x${sha256Hex(`valence-usdt:${u.id}`).slice(0, 40)}`;
-          const oldAutoErc20 = `0x${sha256Hex(`valence-erc20:${u.id}`).slice(0, 40)}`;
-          const oldAutoBep20 = `0x${sha256Hex(`valence-bep20:${u.id}`).slice(0, 40)}`;
-          const currentErc20 = legacyAddrs?.ERC20 || legacyAddrs?.USDT;
-          const currentBep20 = legacyAddrs?.BEP20 || legacyAddrs?.USDT;
-          const isOldDefaultErc20 =
-            !currentErc20 ||
-            currentErc20 === oldAutoErc20 ||
-            currentErc20 === oldAutoUsdt ||
-            (!parsed.defaultUsdtAddressV2Migrated &&
-              currentErc20.toLowerCase() === PREVIOUS_DEFAULT_USDT_ADDRESS.toLowerCase());
-          const isOldDefaultBep20 =
-            !currentBep20 ||
-            currentBep20 === oldAutoBep20 ||
-            currentBep20 === oldAutoUsdt ||
-            (!parsed.defaultUsdtAddressV2Migrated &&
-              currentBep20.toLowerCase() === PREVIOUS_DEFAULT_USDT_ADDRESS.toLowerCase());
-          u.depositAddresses = {
-            ERC20: isOldDefaultErc20 ? DEFAULT_USDT_DEPOSIT_ADDRESS : currentErc20,
-            BEP20: isOldDefaultBep20 ? DEFAULT_USDT_DEPOSIT_ADDRESS : currentBep20,
-          };
-
-          // Deposited balances have no wager requirement
-          u.depositWagerRemainingUsd = 0;
-          u.rainWagerRemainingUsd = u.rainWagerRemainingUsd ?? 0;
-          u.rainWagerTargetUsd = Math.max(
-            u.rainWagerTargetUsd ?? 0,
-            u.rainWagerRemainingUsd
-          );
-          u.bonusWagerRemainingUsd = u.bonusWagerRemainingUsd ?? 0;
-          u.bonusWagerTargetUsd = Math.max(
-            u.bonusWagerTargetUsd ?? 0,
-            u.bonusWagerRemainingUsd
-          );
-          u.wagerCompletedUsd = u.wagerCompletedUsd ?? 0;
-
-          if (u.activeMines) {
-            u.activeMines.currency = 'USDT';
-            u.activeMines.walletType = u.activeMines.walletType || 'main';
-          }
-          if (u.activeTower) {
-            u.activeTower.currency = 'USDT';
-            u.activeTower.walletType = u.activeTower.walletType || 'main';
-          }
-          if (u.activeBlackjack) {
-            u.activeBlackjack.currency = 'USDT';
-            u.activeBlackjack.walletType = u.activeBlackjack.walletType || 'main';
-          }
-        }
-
-        // Normalize legacy transaction currency labels safely
-        for (const tx of parsed.transactions || []) {
-          if ((tx.currency as string) !== 'USDT') {
-            tx.currency = 'USDT';
-          }
-        }
-        for (const bet of parsed.bets || []) {
-          if ((bet.currency as string) !== 'USDT') {
-            bet.currency = 'USDT';
-          }
-          bet.walletType = bet.walletType || 'main';
-        }
-
-        // Seed wagerLedger from recent bets if user has no ledger yet
-        const thirtyDaysAgo = Date.now() - 31 * 86_400_000;
-        for (const u of Object.values(parsed.users)) {
-          if (!Array.isArray(u.wagerLedger)) {
-            const recentUserBets = (parsed.bets || []).filter(
-              (b) => b.userId === u.id && b.createdAt >= thirtyDaysAgo && b.qualifiesForWager !== false
-            );
-            u.wagerLedger = recentUserBets.map((b) => ({
-              amountUsd: Number(b.betUsd || 0),
-              odd: b.multiplier >= 1.2 ? b.multiplier : 1.2,
-              at: b.createdAt,
-            }));
-          } else {
-            u.wagerLedger = u.wagerLedger.filter((e) => e && e.at >= thirtyDaysAgo);
-          }
-        }
-
-        if (!parsed.wagerRainSeeded) {
-          const nowTs = Date.now();
-          const wIntMin = Math.max(1, Math.round(parsed.rainConfig?.wagerRainIntervalMinutes || 60));
-          const wJoinMin = Math.min(wIntMin, Math.max(1, Math.round(parsed.rainConfig?.wagerRainJoinWindowMinutes || 5)));
-          const botTarget = 10 + Math.floor(Math.random() * 6);
-          const selIds = Object.values(parsed.bots || {})
-            .filter((b) => b.rainEnabled)
-            .sort(() => Math.random() - 0.5)
-            .slice(0, botTarget)
-            .map((b) => b.id);
-          parsed.currentWagerRainRound = {
-            roundId: `WGR-${Math.floor(nowTs / 1000)}`,
-            rainType: 'wager',
-            status: 'LIVE',
-            startedAt: nowTs,
-            endsAt: nowTs + wIntMin * 60_000,
-            joinWindowMinutes: wJoinMin,
-            rewardPercent: 0,
-            minBalanceUsd: 0,
-            maxClaimUsd: parsed.rainConfig?.wagerRainPotUsd ?? 5,
-            wagerPotUsd: parsed.rainConfig?.wagerRainPotUsd ?? 5,
-            minWagerUsd: parsed.rainConfig?.wagerRainMinWagerUsd ?? 1000,
-            minOdd: parsed.rainConfig?.wagerRainMinOdd ?? 1.2,
-            lookbackDays: parsed.rainConfig?.wagerRainLookbackDays ?? 7,
-            botJoinTargetCount: botTarget,
-            selectedBotIds: selIds,
-            payoutCurrency: 'USDT',
-            participants: [],
-            claims: [],
-            totalUsdDistributed: 0,
-            totalCryptoDistributed: 0,
-          };
-          parsed.nextWagerRainAt = parsed.currentWagerRainRound.endsAt;
-          parsed.wagerRainSeeded = true;
-        }
-
-        parsed.defaultUsdtAddressV2Migrated = true;
-        storeRestoredFromDisk = true;
-        persistStoreImmediate(parsed);
-        return parsed;
-      }
     }
-  } catch (err) {
-    console.error('Failed to read store, initializing fresh state:', err);
+    store.bots = nextBots;
   }
-  storeRestoredFromDisk = false;
-  const initial = createInitialStore();
-  persistStoreImmediate(initial);
-  return initial;
+
+  store.promoBanners = snapshot.promoBanners;
+  store.depositCurrencies = ensureDefaultDepositCurrencies(snapshot.depositCurrencies);
+  store.cashCodes = snapshot.cashCodes;
+  store.coinDrops = snapshot.coinDrops;
+  store.triviaDrops = snapshot.triviaDrops;
+  store.wagerRaces = snapshot.wagerRaces;
+  store.transactions = snapshot.transactions;
+  store.bets = snapshot.bets;
+  store.chatMessages = snapshot.chatMessages;
+  store.supportMessages = snapshot.supportMessages;
+  store.adminLogs = snapshot.adminLogs;
+  store.emailLogs = snapshot.emailLogs;
+  store.kycDocumentHashes = snapshot.kycDocumentHashes;
+
+  const balanceRounds = snapshot.rainRounds.filter((r) => (r.rainType || 'balance') === 'balance');
+  const wagerRounds = snapshot.rainRounds.filter((r) => r.rainType === 'wager');
+
+  const liveBalance = balanceRounds.find((r) => r.status === 'LIVE');
+  const closedBalance = balanceRounds.filter((r) => r.status === 'CLOSED').slice(0, 30);
+  store.rainHistory = closedBalance;
+  if (liveBalance) {
+    store.currentRainRound = liveBalance;
+    store.nextRainAt = liveBalance.endsAt;
+  }
+
+  const liveWager = wagerRounds.find((r) => r.status === 'LIVE');
+  const closedWager = wagerRounds.filter((r) => r.status === 'CLOSED').slice(0, 30);
+  store.wagerRainHistory = closedWager;
+  if (liveWager) {
+    store.currentWagerRainRound = liveWager;
+    store.nextWagerRainAt = liveWager.endsAt;
+  }
+
+  dbLoaded = true;
 }
 
-function persistStoreImmediate(state: StoreState): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+export async function ensureDbLoaded(): Promise<void> {
+  if (dbLoaded) return;
+  if (!dbLoadPromise) {
+    dbLoadPromise = performInitialDbLoad().catch((err) => {
+      dbLoadPromise = null;
+      throw err;
+    });
   }
-  const tmpPath = `${STORE_PATH}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(state), 'utf8');
-  fs.renameSync(tmpPath, STORE_PATH);
+  await dbLoadPromise;
 }
 
-export const store: StoreState = loadStore();
-
-export async function hydratePublicStoreFromFirestore(): Promise<void> {
-  try {
-    const publicState = await fetchPublicPlatformStateFromFirestore();
-    let changed = false;
-
-    if (publicState.rainConfigPatch) {
-      store.rainConfig = {
-        ...store.rainConfig,
-        ...publicState.rainConfigPatch,
-        payoutCurrency: 'USDT',
-        rates: { USDT: 1 },
-      };
-      changed = true;
-    }
-
-    if (publicState.promoBanners.length > 0 && !storeRestoredFromDisk) {
-      store.promoBanners = publicState.promoBanners;
-      changed = true;
-    }
-
-    if (publicState.depositCurrencies.length > 0 && !storeRestoredFromDisk) {
-      store.depositCurrencies = ensureDefaultDepositCurrencies(publicState.depositCurrencies);
-      changed = true;
-    }
-
-    if (publicState.rainState && !storeRestoredFromDisk) {
-      const rs = publicState.rainState;
-      const now = Date.now();
-      if (Array.isArray(rs.rainHistory) && rs.rainHistory.length > 0) {
-        store.rainHistory = rs.rainHistory;
-      }
-      if (Array.isArray(rs.wagerRainHistory) && rs.wagerRainHistory.length > 0) {
-        store.wagerRainHistory = rs.wagerRainHistory;
-      }
-      if (Array.isArray(rs.coinDrops) && rs.coinDrops.length > 0) {
-        store.coinDrops = rs.coinDrops;
-      }
-      if (Array.isArray(rs.triviaDrops) && rs.triviaDrops.length > 0) {
-        store.triviaDrops = rs.triviaDrops;
-      }
-
-      if (rs.currentRainRound) {
-        if (rs.currentRainRound.status === 'LIVE' && rs.currentRainRound.endsAt > now) {
-          store.currentRainRound = rs.currentRainRound;
-          store.nextRainAt = rs.currentRainRound.endsAt;
-        } else {
-          // Roll forward aligned to the previous drop cadence rather than resetting blindly
-          const intervalMs = Math.max(1, store.rainConfig.dropIntervalMinutes || 60) * 60_000;
-          const prevEnd = rs.currentRainRound.endsAt || rs.nextRainAtMs || now;
-          const steps = Math.max(1, Math.ceil((now - prevEnd) / intervalMs));
-          const alignedNextEnd = prevEnd + steps * intervalMs;
-          const roundId = `RND-${Math.floor(now / 1000)}`;
-          store.currentRainRound = {
-            ...rs.currentRainRound,
-            roundId,
-            status: 'LIVE',
-            startedAt: alignedNextEnd - intervalMs,
-            endsAt: alignedNextEnd,
-            participants: [],
-            claims: [],
-            totalUsdDistributed: 0,
-            totalCryptoDistributed: 0,
-          };
-          store.nextRainAt = alignedNextEnd;
-        }
-      }
-
-      if (rs.currentWagerRainRound) {
-        if (rs.currentWagerRainRound.status === 'LIVE' && rs.currentWagerRainRound.endsAt > now) {
-          store.currentWagerRainRound = rs.currentWagerRainRound;
-          store.nextWagerRainAt = rs.currentWagerRainRound.endsAt;
-        } else {
-          const wIntervalMs = Math.max(1, store.rainConfig.wagerRainIntervalMinutes || 60) * 60_000;
-          const prevEnd = rs.currentWagerRainRound.endsAt || rs.nextWagerRainAtMs || now;
-          const steps = Math.max(1, Math.ceil((now - prevEnd) / wIntervalMs));
-          const alignedNextEnd = prevEnd + steps * wIntervalMs;
-          const roundId = `WGR-${Math.floor(now / 1000)}`;
-          store.currentWagerRainRound = {
-            ...rs.currentWagerRainRound,
-            roundId,
-            status: 'LIVE',
-            startedAt: alignedNextEnd - wIntervalMs,
-            endsAt: alignedNextEnd,
-            participants: [],
-            claims: [],
-            totalUsdDistributed: 0,
-            totalCryptoDistributed: 0,
-          };
-          store.nextWagerRainAt = alignedNextEnd;
-        }
-      }
-      changed = true;
-    }
-
-    if (changed) {
-      persistStoreImmediate(store);
-    }
-  } catch (err) {
-    console.error('hydratePublicStoreFromFirestore error:', err);
-  }
+let platformSyncTimer: NodeJS.Timeout | null = null;
+function schedulePlatformStateSync(): void {
+  if (!dbLoaded || platformSyncTimer) return;
+  platformSyncTimer = setTimeout(() => {
+    platformSyncTimer = null;
+    void persistPlatformStateNow().catch((err) => {
+      console.error('[DB] background platformState sync failed:', err);
+    });
+  }, 400);
 }
 
-let saveTimer: NodeJS.Timeout | null = null;
 export function scheduleSave(): void {
-  if (saveTimer) return;
-  saveTimer = setTimeout(() => {
-    saveTimer = null;
-    try {
-      persistStoreImmediate(store);
-    } catch (err) {
-      console.error('Failed to persist store:', err);
-    }
-  }, 150);
+  schedulePlatformStateSync();
 }
 
 let onAdminSyncListener: (() => void) | null = null;
@@ -805,11 +763,7 @@ export function markAdminSyncNeeded(): void {
 }
 
 export function saveNow(): void {
-  if (saveTimer) {
-    clearTimeout(saveTimer);
-    saveTimer = null;
-  }
-  persistStoreImmediate(store);
+  schedulePlatformStateSync();
 }
 
 export function getUsdValue(balances: WalletBalances): number {
@@ -908,6 +862,9 @@ export function createUserRecord(params: {
     bonusWagerRemainingUsd: 0,
     bonusWagerTargetUsd: 0,
     wagerCompletedUsd: 0,
+    wagerLedger: [],
+    rainBypassRequirements: false,
+    wagerMilestones: [],
     kyc: { status: 'unverified' },
     twoFactor: {
       enabled: false,
@@ -920,6 +877,7 @@ export function createUserRecord(params: {
       nonce: 0,
       history: [],
     },
+    emailPromosEnabled: true,
     createdAt: now,
     lastActiveAt: now,
   };
@@ -994,10 +952,13 @@ export function sanitizeUserForClient(user: UserRecord) {
   const bonusBalanceUsdt = Math.max(0, roundCrypto('USDT', user.bonusBalanceUsdt || 0));
   const { minBalanceUsd, rewardPercent, payoutCurrency } = store.rainConfig;
   const maxClaimUsd = store.rainConfig.maxClaimUsd ?? 1;
-  const rainEligible = !user.suspended && totalBalanceUsd >= minBalanceUsd;
-  const estimatedRainUsd = rainEligible
-    ? Math.min(totalBalanceUsd * (rewardPercent / 100), maxClaimUsd)
-    : 0;
+  const hasRainBypass = Boolean(user.rainBypassRequirements);
+  const rainEligible = !user.suspended && (hasRainBypass || totalBalanceUsd >= minBalanceUsd);
+  const rawBalanceRainUsd =
+    hasRainBypass && totalBalanceUsd < minBalanceUsd
+      ? 0.01
+      : Math.min(totalBalanceUsd * (rewardPercent / 100), maxClaimUsd);
+  const estimatedRainUsd = rainEligible ? rawBalanceRainUsd : 0;
   const estimatedRainCrypto = roundCrypto(
     payoutCurrency,
     usdToCurrency(payoutCurrency, estimatedRainUsd)
@@ -1010,7 +971,7 @@ export function sanitizeUserForClient(user: UserRecord) {
   const reqMinWager = liveWagerRound?.minWagerUsd ?? store.rainConfig.wagerRainMinWagerUsd ?? 1000;
   const wagerPot = liveWagerRound?.wagerPotUsd ?? store.rainConfig.wagerRainPotUsd ?? 5;
   const wagerRainQualifiedUsd = getUserQualifiedWagerUsd(user, reqMinOdd, reqLookback, now);
-  const wagerRainEligible = !user.suspended && wagerRainQualifiedUsd >= reqMinWager;
+  const wagerRainEligible = !user.suspended && (hasRainBypass || wagerRainQualifiedUsd >= reqMinWager);
   const joinedWagerRound = Boolean(
     liveWagerRound &&
       liveWagerRound.status === 'LIVE' &&
@@ -1076,6 +1037,8 @@ export function sanitizeUserForClient(user: UserRecord) {
     isAdmin: isVerifiedAdmin,
     suspended: user.suspended,
     suspensionReason: user.suspensionReason,
+    theme: user.theme === 'light' ? 'light' : 'dark',
+    emailPromosEnabled: user.emailPromosEnabled !== false,
     balances: user.balances,
     rainBalanceUsdt,
     bonusBalanceUsdt,
@@ -1090,6 +1053,8 @@ export function sanitizeUserForClient(user: UserRecord) {
     bonusWagerTargetUsd,
     wagerRemainingUsd,
     wagerCompletedUsd,
+    rainBypassRequirements: hasRainBypass,
+    wagerMilestones: Array.isArray(user.wagerMilestones) ? user.wagerMilestones.slice(0, 40) : [],
     canChat:
       isVerifiedAdmin ||
       (!user.suspended &&

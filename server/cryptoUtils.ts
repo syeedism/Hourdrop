@@ -1,33 +1,20 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import firebaseConfig from '../firebase-applet-config.json' with { type: 'json' };
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.resolve(__dirname, '..', '.data');
-const SECRET_PATH = path.join(DATA_DIR, 'valence-session.secret');
-
-function loadOrCreateSessionSecret(): string {
-  if (process.env.SESSION_SECRET) {
+function loadOrDeriveSessionSecret(): string {
+  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16) {
     return process.env.SESSION_SECRET;
   }
-  try {
-    if (fs.existsSync(SECRET_PATH)) {
-      const existing = fs.readFileSync(SECRET_PATH, 'utf8').trim();
-      if (existing.length >= 32) return existing;
-    }
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    const generated = crypto.randomBytes(32).toString('hex');
-    fs.writeFileSync(SECRET_PATH, generated, 'utf8');
-    return generated;
-  } catch {
-    return crypto.randomBytes(32).toString('hex');
+  if (firebaseConfig.projectId && firebaseConfig.apiKey) {
+    return crypto
+      .createHmac('sha256', 'valence-ephemeral-free-session-key-v1')
+      .update(`${firebaseConfig.projectId}:${firebaseConfig.apiKey}`)
+      .digest('hex');
   }
+  return crypto.randomBytes(32).toString('hex');
 }
 
-const SESSION_SECRET = loadOrCreateSessionSecret();
+const SESSION_SECRET = loadOrDeriveSessionSecret();
 
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');

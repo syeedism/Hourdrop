@@ -30,7 +30,7 @@ export function SecurityView({
 
   if (!user) {
     return (
-      <div className="bg-white dark:bg-[#131722] border border-slate-200 dark:border-slate-800/80 rounded-xl p-10 text-center space-y-4 shadow-xs dark:shadow-none">
+      <div className="bg-white dark:bg-[#0B0E16] border border-slate-200 dark:border-white/[0.08] rounded-xl p-10 text-center space-y-4">
         <h2 className="text-xl font-bold text-slate-900 dark:text-white">
           Account Security &amp; Two-Factor Authentication
         </h2>
@@ -40,7 +40,7 @@ export function SecurityView({
         <button
           type="button"
           onClick={onRequireAuth}
-          className="px-5 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm cursor-pointer"
+          className="px-5 py-2.5 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-bold text-sm cursor-pointer"
         >
           Sign In to Continue
         </button>
@@ -108,19 +108,19 @@ export function SecurityView({
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-      <div className="bg-white dark:bg-[#131722] border border-slate-200 dark:border-slate-800/80 rounded-xl p-5 space-y-4 shadow-xs dark:shadow-none">
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 animate-fade-up">
+      <div className="bg-white dark:bg-[#0B0E16] border border-blue-600/35 rounded-xl p-5 space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Smartphone className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-            <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+            <Smartphone className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
               Two-Factor Authentication (TOTP)
             </h2>
           </div>
           <span
             className={`text-xs font-mono font-semibold ${
               user.twoFactorEnabled
-                ? 'text-emerald-600 dark:text-emerald-400'
+                ? 'text-blue-600 dark:text-blue-400'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
           >
@@ -133,9 +133,9 @@ export function SecurityView({
         </p>
 
         {recoveryCodes && (
-          <div className="bg-amber-500/10 border border-amber-500/40 rounded-xl p-4 space-y-3">
+          <div className="bg-yellow-400/10 border border-yellow-400/40 rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-amber-700 dark:text-amber-300">
+              <span className="text-xs font-semibold text-yellow-700 dark:text-yellow-300">
                 Save Your 6 One-Time Recovery Codes
               </span>
               <button
@@ -145,7 +145,7 @@ export function SecurityView({
                   setCopiedRecovery(true);
                   setTimeout(() => setCopiedRecovery(false), 1500);
                 }}
-                className="inline-flex items-center gap-1 text-xs text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
+                className="inline-flex items-center gap-1 text-xs text-yellow-700 dark:text-yellow-300 hover:underline cursor-pointer"
               >
                 <Copy className="w-3.5 h-3.5" />
                 {copiedRecovery ? 'Copied' : 'Copy All'}
@@ -155,7 +155,7 @@ export function SecurityView({
               {recoveryCodes.map((code) => (
                 <div
                   key={code}
-                  className="bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 rounded px-2.5 py-1.5 text-xs font-mono text-slate-900 dark:text-white text-center"
+                  className="bg-slate-50 dark:bg-[#06070A] border border-slate-200 dark:border-white/[0.08] rounded px-2.5 py-1.5 text-xs font-mono text-slate-900 dark:text-white text-center"
                 >
                   {code}
                 </div>
@@ -170,9 +170,9 @@ export function SecurityView({
         {user.twoFactorEnabled ? (
           <form
             onSubmit={handleDisable}
-            className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800/80"
+            className="space-y-3 pt-2 border-t border-slate-200 dark:border-white/[0.08]"
           >
-            <div className="flex items-center gap-2 text-xs text-emerald-600 dark:text-emerald-400">
+            <div className="flex items-center gap-2 text-xs text-blue-600 dark:text-blue-400">
               <CheckCircle2 className="w-4 h-4" />
               <span>2FA is active for account sign-in.</span>
             </div>
@@ -186,14 +186,14 @@ export function SecurityView({
                 value={disableCode}
                 onChange={(e) => setDisableCode(e.target.value)}
                 placeholder="123456"
-                className="w-full bg-slate-50 dark:bg-[#0B0E14] border border-slate-300 dark:border-slate-800 rounded-lg px-3 py-2 text-sm font-mono text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+                className="w-full bg-slate-50 dark:bg-[#06070A] border border-slate-300 dark:border-white/[0.08] rounded-lg px-3 py-2 text-sm font-mono text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
               />
             </div>
-            {error && <p className="text-xs text-rose-600 dark:text-rose-400">{error}</p>}
+            {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
             <button
               type="submit"
               disabled={loading}
-              className="px-4 py-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-700 dark:text-rose-300 font-medium text-xs cursor-pointer"
+              className="px-4 py-2 rounded-lg bg-red-600/15 hover:bg-red-600/25 border border-red-500/40 text-red-700 dark:text-red-300 font-medium text-xs cursor-pointer"
             >
               Disable 2FA
             </button>
@@ -201,9 +201,9 @@ export function SecurityView({
         ) : setupData ? (
           <form
             onSubmit={handleEnable}
-            className="space-y-4 pt-2 border-t border-slate-200 dark:border-slate-800/80"
+            className="space-y-4 pt-2 border-t border-slate-200 dark:border-white/[0.08]"
           >
-            <div className="flex flex-col sm:flex-row items-center gap-4 bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+            <div className="flex flex-col sm:flex-row items-center gap-4 bg-slate-50 dark:bg-[#06070A] border border-slate-200 dark:border-white/[0.08] rounded-xl p-4">
               <img
                 src={setupData.qrCodeDataUrl}
                 alt="2FA QR Code"
@@ -213,7 +213,7 @@ export function SecurityView({
                 <p className="text-slate-700 dark:text-slate-300">
                   Scan this QR code with your authenticator app, or enter the Base32 secret manually:
                 </p>
-                <div className="bg-white dark:bg-[#131722] border border-slate-200 dark:border-slate-800 rounded px-2.5 py-2 font-mono text-amber-700 dark:text-amber-300 break-all">
+                <div className="bg-white dark:bg-[#0B0E16] border border-slate-200 dark:border-white/[0.08] rounded px-2.5 py-2 font-mono text-yellow-600 dark:text-yellow-300 break-all">
                   {setupData.secret}
                 </div>
               </div>
@@ -229,24 +229,24 @@ export function SecurityView({
                 value={verifyCode}
                 onChange={(e) => setVerifyCode(e.target.value)}
                 placeholder="000000"
-                className="w-full bg-slate-50 dark:bg-[#0B0E14] border border-slate-300 dark:border-slate-800 rounded-lg px-3 py-2 text-sm font-mono text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+                className="w-full bg-slate-50 dark:bg-[#06070A] border border-slate-300 dark:border-white/[0.08] rounded-lg px-3 py-2 text-sm font-mono text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
               />
             </div>
 
-            {error && <p className="text-xs text-rose-600 dark:text-rose-400">{error}</p>}
+            {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
 
             <div className="flex items-center gap-2">
               <button
                 type="submit"
                 disabled={loading}
-                className="px-4 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs cursor-pointer"
+                className="px-4 py-2.5 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-bold text-xs cursor-pointer"
               >
                 Verify &amp; Activate 2FA
               </button>
               <button
                 type="button"
                 onClick={() => setSetupData(null)}
-                className="px-4 py-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#1A202E] dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs cursor-pointer"
+                className="px-4 py-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#121622] dark:hover:bg-white/10 text-slate-700 dark:text-slate-300 text-xs cursor-pointer"
               >
                 Cancel
               </button>
@@ -254,12 +254,12 @@ export function SecurityView({
           </form>
         ) : (
           <div className="pt-2">
-            {error && <p className="text-xs text-rose-600 dark:text-rose-400 mb-2">{error}</p>}
+            {error && <p className="text-xs text-red-600 dark:text-red-400 mb-2">{error}</p>}
             <button
               type="button"
               disabled={loading}
               onClick={handleStartSetup}
-              className="px-4 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs cursor-pointer"
+              className="px-4 py-2.5 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-bold text-xs cursor-pointer"
             >
               Generate 2FA Secret &amp; QR Code
             </button>
@@ -268,15 +268,15 @@ export function SecurityView({
       </div>
 
       {/* Account & Provably Fair Summary */}
-      <div className="bg-white dark:bg-[#131722] border border-slate-200 dark:border-slate-800/80 rounded-xl p-5 space-y-4 shadow-xs dark:shadow-none">
+      <div className="bg-white dark:bg-[#0B0E16] border border-slate-200 dark:border-white/[0.08] rounded-xl p-5 space-y-4">
         <div className="flex items-center gap-2">
-          <KeyRound className="w-5 h-5 text-amber-600 dark:text-amber-400" />
+          <KeyRound className="w-5 h-5 text-yellow-500 dark:text-yellow-400" />
           <h2 className="text-base font-semibold text-slate-900 dark:text-white">
             Session &amp; Provably Fair Seed
           </h2>
         </div>
 
-        <div className="bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2.5 text-xs">
+        <div className="bg-slate-50 dark:bg-[#06070A] border border-slate-200 dark:border-white/[0.08] rounded-xl p-4 space-y-2.5 text-xs">
           <div className="flex justify-between">
             <span className="text-slate-600 dark:text-slate-400">Account Username</span>
             <span className="font-mono text-slate-900 dark:text-white">{user.username}</span>
@@ -287,7 +287,7 @@ export function SecurityView({
           </div>
           <div className="flex justify-between">
             <span className="text-slate-600 dark:text-slate-400">Withdrawals</span>
-            <span className="font-mono text-emerald-600 dark:text-emerald-400">5–20 mins · No KYC</span>
+            <span className="font-mono text-yellow-600 dark:text-yellow-400">5–20 mins · No KYC</span>
           </div>
           <div className="flex justify-between">
             <span className="text-slate-600 dark:text-slate-400">Current Fairness Nonce</span>
@@ -297,7 +297,7 @@ export function SecurityView({
           </div>
         </div>
 
-        <div className="bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2">
+        <div className="bg-slate-50 dark:bg-[#06070A] border border-slate-200 dark:border-white/[0.08] rounded-xl p-4 space-y-2">
           <div className="text-xs text-slate-600 dark:text-slate-400">
             Active Server Seed SHA-256 Commitment
           </div>
@@ -307,7 +307,7 @@ export function SecurityView({
           <button
             type="button"
             onClick={onOpenFairness}
-            className="mt-2 inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#1A202E] dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 text-xs font-medium text-emerald-700 dark:text-emerald-400 cursor-pointer"
+            className="mt-2 inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold cursor-pointer"
           >
             <ShieldCheck className="w-4 h-4" />
             Manage Seeds &amp; Verify Bets

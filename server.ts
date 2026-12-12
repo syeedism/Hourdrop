@@ -8,6 +8,7 @@ import { verifySessionToken } from './server/cryptoUtils.ts';
 import { createApiRouter } from './server/routes.ts';
 import {
   getOnlineUserCount,
+  getWagerRaceSummaries,
   registerWsClient,
   startRainScheduler,
   unregisterWsClient,
@@ -15,8 +16,13 @@ import {
 } from './server/rainEngine.ts';
 import { startOnchainDepositWatcher } from './server/onchainVerifier.ts';
 import {
+  deleteExpiredSessionsDb,
+  getSessionByTokenDb,
+} from './src/db/repository.ts';
+import {
+  DEFAULT_SITE_SETTINGS,
+  ensureDbLoaded,
   getPinnedChatMessage,
-  hydratePublicStoreFromFirestore,
   sanitizeTriviaForClient,
   SERVER_BOOT_ID,
   store,
@@ -26,9 +32,36 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = 3000;
 const isProd = process.env.NODE_ENV === 'production';
 
+function extractCookieToken(cookieHeader?: string): string | null {
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(';')) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx === -1) continue;
+    const key = part.slice(0, eqIdx).trim();
+    if (key !== 'valence_sid') continue;
+    const val = part.slice(eqIdx + 1).trim();
+    try {
+      return decodeURIComponent(val) || null;
+    } catch {
+      return val || null;
+    }
+  }
+  return null;
+}
+
+async function resolveWsTokenUserId(token: string | null | undefined): Promise<string | undefined> {
+  if (!token) return undefined;
+  const payload = verifySessionToken(token);
+  if (!payload || payload.stage !== 'full') return undefined;
+  const dbSess = await getSessionByTokenDb(token).catch(() => null);
+  if (!dbSess || dbSess.stage !== 'full') return undefined;
+  return store.users[dbSess.userId] ? dbSess.userId : undefined;
+}
+
 async function bootstrap() {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.set('trust proxy', 1);
+  app.use(express.json({ limit: '10mb' }));
 
   app.use('/api', createApiRouter());
 
@@ -65,8 +98,15 @@ async function bootstrap() {
     console.error('WebSocketServer error:', err);
   });
 
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
     const client = registerWsClient(ws);
+
+    const cookieToken = extractCookieToken(req.headers.cookie);
+    if (cookieToken) {
+      void resolveWsTokenUserId(cookieToken).then((uid) => {
+        if (uid) updateWsClientUser(client, uid);
+      });
+    }
 
     ws.on('error', () => {
       unregisterWsClient(client);
@@ -80,6 +120,7 @@ async function bootstrap() {
             data: {
               onlineCount: getOnlineUserCount(),
               rainConfig: store.rainConfig,
+              siteSettings: store.rainConfig.siteSettings || DEFAULT_SITE_SETTINGS,
               promoBanners: store.promoBanners,
               depositCurrencies: store.depositCurrencies,
               currentRainRound: store.currentRainRound,
@@ -90,6 +131,7 @@ async function bootstrap() {
               wagerRainHistory: store.wagerRainHistory.slice(0, 10),
               coinDrops: (store.coinDrops || []).slice(0, 15),
               triviaDrops: (store.triviaDrops || []).slice(0, 15).map(sanitizeTriviaForClient),
+              wagerRaces: getWagerRaceSummaries(),
               chatMessages: store.chatMessages.slice(-80),
               pinnedChatMessage: getPinnedChatMessage(),
               serverBootId: SERVER_BOOT_ID,
@@ -106,16 +148,14 @@ async function bootstrap() {
       try {
         const msg = JSON.parse(raw.toString()) as { type?: string; token?: string };
         if (msg.type === 'auth') {
-          if (!msg.token) {
+          const candidateToken = msg.token || extractCookieToken(req.headers.cookie);
+          if (!candidateToken) {
             updateWsClientUser(client, undefined);
             return;
           }
-          const payload = verifySessionToken(msg.token);
-          if (payload && payload.stage === 'full' && store.users[payload.userId]) {
-            updateWsClientUser(client, payload.userId);
-          } else {
-            updateWsClientUser(client, undefined);
-          }
+          void resolveWsTokenUserId(candidateToken).then((uid) => {
+            updateWsClientUser(client, uid);
+          });
         }
       } catch {
         // Ignore malformed socket frames
@@ -127,7 +167,12 @@ async function bootstrap() {
     });
   });
 
-  await hydratePublicStoreFromFirestore();
+  await ensureDbLoaded();
+  await deleteExpiredSessionsDb();
+  setInterval(() => {
+    void deleteExpiredSessionsDb();
+  }, 15 * 60_000);
+
   startRainScheduler();
   startOnchainDepositWatcher();
 

@@ -19,6 +19,7 @@
         "wagerRainLookbackDays": { "type": "integer" },
         "wagerRainIntervalMinutes": { "type": "integer" },
         "wagerRainJoinWindowMinutes": { "type": "integer" },
+        "gameHouseEdgesJson": { "type": "string", "maxLength": 4000 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -45,6 +46,8 @@
         "wagerRainHistoryJson": { "type": "string", "maxLength": 120000 },
         "coinDropsJson": { "type": "string", "maxLength": 120000 },
         "triviaDropsJson": { "type": "string", "maxLength": 65000 },
+        "wagerRacesJson": { "type": "string", "maxLength": 120000 },
+        "pinnedChatMessageId": { "type": "string", "maxLength": 128 },
         "epochMs": { "type": "number" },
         "updatedByUid": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -125,6 +128,9 @@
         "bonusWagerRemainingUsd": { "type": "number" },
         "bonusWagerTargetUsd": { "type": "number" },
         "wagerCompletedUsd": { "type": "number" },
+        "wagerLedgerJson": { "type": "string", "maxLength": 120000 },
+        "rainBypassRequirements": { "type": "boolean" },
+        "wagerMilestonesJson": { "type": "string", "maxLength": 65000 },
         "clientSeed": { "type": "string", "minLength": 1, "maxLength": 64 },
         "nonce": { "type": "integer" },
         "kycStatus": { "type": "string", "enum": ["unverified", "verified", "rejected"] },
@@ -222,6 +228,9 @@
         "bonusWagerRemainingUsd": { "type": "number" },
         "bonusWagerTargetUsd": { "type": "number" },
         "wagerCompletedUsd": { "type": "number" },
+        "wagerLedgerJson": { "type": "string", "maxLength": 120000 },
+        "rainBypassRequirements": { "type": "boolean" },
+        "wagerMilestonesJson": { "type": "string", "maxLength": 65000 },
         "clientSeed": { "type": "string", "minLength": 1, "maxLength": 64 },
         "createdAtMs": { "type": "number" },
         "updatedAtMs": { "type": "number" },
@@ -342,12 +351,115 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SupportMessageRecord": {
+      "title": "SupportMessageRecord",
+      "description": "1-on-1 support thread message stored under /players/{uid}/support_messages/{msgId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "playerId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "avatarUrl": { "type": "string", "maxLength": 180000 },
+        "senderRole": { "type": "string", "enum": ["user", "admin"] },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "readByAdmin": { "type": "boolean" },
+        "readByUser": { "type": "boolean" },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "userId",
+        "username",
+        "senderRole",
+        "senderName",
+        "text",
+        "readByAdmin",
+        "readByUser",
+        "createdAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessageRecord": {
+      "title": "ChatMessageRecord",
+      "description": "Persistent community chat message and admin announcement stored in /chat_messages/{msgId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "avatarUrl": { "type": "string", "maxLength": 180000 },
+        "isAdmin": { "type": "boolean" },
+        "type": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "metaJson": { "type": "string", "maxLength": 8000 },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "username", "type", "text", "createdAtMs", "createdAt", "updatedAt"]
+    },
+    "RecentBetRecord": {
+      "title": "RecentBetRecord",
+      "description": "Provably fair recent bet feed entry stored in /recent_bets/{betId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "username": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "avatarUrl": { "type": "string", "maxLength": 180000 },
+        "game": { "type": "string", "enum": ["mines", "dice", "tower", "blackjack", "baccarat", "limbo", "keno", "crash", "slide", "color_game"] },
+        "currency": { "type": "string", "enum": ["USDT"] },
+        "walletType": { "type": "string", "maxLength": 16 },
+        "betAmount": { "type": "number" },
+        "betUsd": { "type": "number" },
+        "multiplier": { "type": "number" },
+        "payoutAmount": { "type": "number" },
+        "payoutUsd": { "type": "number" },
+        "profitAmount": { "type": "number" },
+        "won": { "type": "boolean" },
+        "summary": { "type": "string", "maxLength": 240 },
+        "serverSeedHash": { "type": "string", "maxLength": 128 },
+        "serverSeedRevealed": { "type": "string", "maxLength": 128 },
+        "clientSeed": { "type": "string", "maxLength": 64 },
+        "nonce": { "type": "integer" },
+        "gameDataJson": { "type": "string", "maxLength": 16000 },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "userId",
+        "username",
+        "game",
+        "currency",
+        "betAmount",
+        "betUsd",
+        "multiplier",
+        "payoutAmount",
+        "payoutUsd",
+        "profitAmount",
+        "won",
+        "summary",
+        "serverSeedHash",
+        "clientSeed",
+        "nonce",
+        "createdAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
     "/platform/{configId}": {
       "schema": { "$ref": "#/entities/PlatformConfig" },
-      "description": "Global platform configuration (docId: config) and live rain timer/round schedule (docId: rain_state)."
+      "description": "Global platform configuration (docId: config) and live rain timer/round/race schedule (docId: rain_state)."
     },
     "/promo_banners/{bannerId}": {
       "schema": { "$ref": "#/entities/PromoBanner" },
@@ -364,6 +476,18 @@
     "/players/{uid}/transactions/{txId}": {
       "schema": { "$ref": "#/entities/PlayerTransactionRecord" },
       "description": "Player-owned transaction history persisted directly to Firestore."
+    },
+    "/players/{uid}/support_messages/{msgId}": {
+      "schema": { "$ref": "#/entities/SupportMessageRecord" },
+      "description": "1-on-1 support thread messages between player and admin."
+    },
+    "/chat_messages/{msgId}": {
+      "schema": { "$ref": "#/entities/ChatMessageRecord" },
+      "description": "Persistent public chat messages and admin notices."
+    },
+    "/recent_bets/{betId}": {
+      "schema": { "$ref": "#/entities/RecentBetRecord" },
+      "description": "Persistent public feed of settled provably fair game rounds."
     },
     "/admin_users/{userId}": {
       "schema": { "$ref": "#/entities/AdminUserRecord" },

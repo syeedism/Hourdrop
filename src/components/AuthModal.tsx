@@ -8,19 +8,23 @@ import {
   signInWithGooglePopup,
   signOutFirebase,
 } from '../lib/firebase';
-import {
-  pullCurrentPlayerFromFirestore,
-  syncCurrentPlayerToFirestore,
-} from '../lib/firestoreSync';
 import type { ClientUser, TransactionRecord } from '../types';
 
 interface AuthModalProps {
   open: boolean;
   onClose: () => void;
   onAuthenticated: (user: ClientUser, transactions?: TransactionRecord[], theme?: 'dark' | 'light') => void;
+  registrationsOpen?: boolean;
+  siteName?: string;
 }
 
-export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
+export function AuthModal({
+  open,
+  onClose,
+  onAuthenticated,
+  registrationsOpen = true,
+  siteName = 'Valence',
+}: AuthModalProps) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
@@ -46,6 +50,9 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
     setLoading(true);
     try {
       if (mode === 'register') {
+        if (!registrationsOpen) {
+          throw new Error('New account registrations are currently closed by Admin.');
+        }
         const cleanUsername = username.trim();
         const cleanEmail = email.trim().toLowerCase();
         if (!/^[a-zA-Z0-9_]{3,20}$/.test(cleanUsername)) {
@@ -55,7 +62,6 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
           throw new Error('Password must be at least 8 characters.');
         }
 
-        // Check username availability before creating Firebase Auth account
         const avail = await apiRequest<{ available: boolean; reason?: string }>(
           `/api/auth/check-username?username=${encodeURIComponent(cleanUsername)}`
         );
@@ -73,8 +79,7 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
             body: JSON.stringify({ username: cleanUsername, email: cleanEmail, password, idToken }),
           });
           setSessionToken(res.token);
-          await syncCurrentPlayerToFirestore(res.user, []);
-          onAuthenticated(res.user, []);
+          onAuthenticated(res.user, [], res.user.theme);
           resetAndClose();
         } catch (serverErr) {
           await signOutFirebase();
@@ -107,23 +112,14 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
           setTwoFactorTempToken(res.tempToken);
         } else if (res.token && res.user) {
           if (!firebaseIdToken && res.user.email) {
-            // Ensure Firebase Auth is also signed in when user signed in with username
             try {
-              firebaseIdToken = await loginWithEmailPassword(res.user.email, password);
+              await loginWithEmailPassword(res.user.email, password);
             } catch {
-              // Username login still proceeds; if Firebase Email/Password isn't matched, sync attempts when signed in
+              // Username login still proceeds with server PostgreSQL session
             }
           }
           setSessionToken(res.token);
-          const fsPlayer = firebaseIdToken
-            ? await pullCurrentPlayerFromFirestore().catch(() => null)
-            : null;
-          const mergedTxs =
-            res.transactions && res.transactions.length > 0
-              ? res.transactions
-              : fsPlayer?.transactions || [];
-          await syncCurrentPlayerToFirestore(res.user, mergedTxs, fsPlayer?.theme);
-          onAuthenticated(res.user, mergedTxs, fsPlayer?.theme);
+          onAuthenticated(res.user, res.transactions || [], res.user.theme);
           resetAndClose();
         }
       }
@@ -154,13 +150,7 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
         setTwoFactorTempToken(res.tempToken);
       } else if (res.token && res.user) {
         setSessionToken(res.token);
-        const fsPlayer = await pullCurrentPlayerFromFirestore().catch(() => null);
-        const mergedTxs =
-          res.transactions && res.transactions.length > 0
-            ? res.transactions
-            : fsPlayer?.transactions || [];
-        await syncCurrentPlayerToFirestore(res.user, mergedTxs, fsPlayer?.theme);
-        onAuthenticated(res.user, mergedTxs, fsPlayer?.theme);
+        onAuthenticated(res.user, res.transactions || [], res.user.theme);
         resetAndClose();
       }
     } catch (err) {
@@ -185,13 +175,7 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
         body: JSON.stringify({ tempToken: twoFactorTempToken, code: totpCode }),
       });
       setSessionToken(res.token);
-      const fsPlayer = await pullCurrentPlayerFromFirestore().catch(() => null);
-      const mergedTxs =
-        res.transactions && res.transactions.length > 0
-          ? res.transactions
-          : fsPlayer?.transactions || [];
-      await syncCurrentPlayerToFirestore(res.user, mergedTxs, fsPlayer?.theme);
-      onAuthenticated(res.user, mergedTxs, fsPlayer?.theme);
+      onAuthenticated(res.user, res.transactions || [], res.user.theme);
       resetAndClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : '2FA verification failed.');
@@ -201,20 +185,21 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/50 dark:bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-white dark:bg-[#131722] border border-slate-200 dark:border-slate-700/80 rounded-xl shadow-2xl overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800">
-          <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+    <div className="fixed inset-0 z-50 bg-slate-950/70 dark:bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="w-full max-w-md bg-white dark:bg-[#0B0E16] border border-slate-200 dark:border-white/[0.1] rounded-xl shadow-2xl overflow-hidden">
+        <div className="h-[2px] valence-tricolor-bar" />
+        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-white/[0.08]">
+          <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
             {twoFactorTempToken
               ? 'Two-Factor Verification'
               : mode === 'login'
-              ? 'Sign In to Valence'
-              : 'Create Valence Account'}
+              ? `Sign In to ${siteName}`
+              : `Create ${siteName} Account`}
           </h2>
           <button
             type="button"
             onClick={resetAndClose}
-            className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-lg hover:bg-slate-100 dark:hover:bg-[#1A202E]"
+            className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.06]"
             aria-label="Close sign in dialog"
           >
             <X className="w-4 h-4" />
@@ -225,7 +210,7 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
           {twoFactorTempToken ? (
             <form onSubmit={handleVerify2FA} className="space-y-4">
               <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
-                <Lock className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <Lock className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
                 <span>Enter the 6-digit code from your authenticator app or a recovery code.</span>
               </div>
               <input
@@ -234,33 +219,33 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
                 value={totpCode}
                 onChange={(e) => setTotpCode(e.target.value)}
                 placeholder="123456 or XXXX-XXXX"
-                className="w-full bg-slate-50 dark:bg-[#0B0E14] border border-slate-300 dark:border-slate-800 rounded-lg px-3.5 py-2.5 text-sm font-mono text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+                className="w-full bg-slate-50 dark:bg-[#06070A] border border-slate-300 dark:border-white/[0.08] rounded-lg px-3.5 py-2.5 text-sm font-mono text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
               />
               {error && (
-                <div className="text-xs text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-500/10 border border-rose-300 dark:border-rose-500/30 rounded-lg px-3 py-2">
+                <div className="text-xs text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-500/10 border border-red-300 dark:border-red-500/30 rounded-lg px-3 py-2">
                   {error}
                 </div>
               )}
               <button
                 type="submit"
                 disabled={loading || !totpCode.trim()}
-                className="w-full py-2.5 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm cursor-pointer disabled:opacity-50"
+                className="w-full py-2.5 px-4 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-bold text-sm cursor-pointer disabled:opacity-50"
               >
                 Verify &amp; Continue
               </button>
             </form>
           ) : (
             <>
-              <div className="grid grid-cols-2 gap-1 bg-slate-100 dark:bg-[#0B0E14] p-1 rounded-lg border border-slate-200 dark:border-slate-800">
+              <div className="grid grid-cols-2 gap-1 bg-slate-100 dark:bg-[#06070A] p-1 rounded-lg border border-slate-200 dark:border-white/[0.08]">
                 <button
                   type="button"
                   onClick={() => {
                     setMode('login');
                     setError('');
                   }}
-                  className={`py-2 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                  className={`py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                     mode === 'login'
-                      ? 'bg-white dark:bg-[#1A202E] text-slate-900 dark:text-white shadow-xs dark:shadow-none'
+                      ? 'bg-blue-600 text-white shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   }`}
                 >
@@ -272,9 +257,9 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
                     setMode('register');
                     setError('');
                   }}
-                  className={`py-2 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                  className={`py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                     mode === 'register'
-                      ? 'bg-white dark:bg-[#1A202E] text-slate-900 dark:text-white shadow-xs dark:shadow-none'
+                      ? 'bg-blue-600 text-white shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   }`}
                 >
@@ -310,9 +295,9 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
               </button>
 
               <div className="flex items-center gap-3 text-[11px] text-slate-500">
-                <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
+                <div className="h-px flex-1 bg-slate-200 dark:bg-white/[0.08]" />
                 <span>or with credentials</span>
-                <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
+                <div className="h-px flex-1 bg-slate-200 dark:bg-white/[0.08]" />
               </div>
 
               <form onSubmit={handleLocalSubmit} className="space-y-3">
@@ -326,7 +311,7 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
                         value={username}
                         onChange={(e) => setUsername(e.target.value)}
                         placeholder="satoshi_v"
-                        className="w-full bg-slate-50 dark:bg-[#0B0E14] border border-slate-300 dark:border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+                        className="w-full bg-slate-50 dark:bg-[#06070A] border border-slate-300 dark:border-white/[0.08] rounded-lg px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
                       />
                     </div>
                     <div>
@@ -337,7 +322,7 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
                         placeholder="you@domain.com"
-                        className="w-full bg-slate-50 dark:bg-[#0B0E14] border border-slate-300 dark:border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+                        className="w-full bg-slate-50 dark:bg-[#06070A] border border-slate-300 dark:border-white/[0.08] rounded-lg px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
                       />
                     </div>
                   </>
@@ -350,7 +335,7 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
                       value={identifier}
                       onChange={(e) => setIdentifier(e.target.value)}
                       placeholder="you@domain.com"
-                      className="w-full bg-slate-50 dark:bg-[#0B0E14] border border-slate-300 dark:border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+                      className="w-full bg-slate-50 dark:bg-[#06070A] border border-slate-300 dark:border-white/[0.08] rounded-lg px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
                     />
                   </div>
                 )}
@@ -363,22 +348,28 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Minimum 8 characters"
-                    className="w-full bg-slate-50 dark:bg-[#0B0E14] border border-slate-300 dark:border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+                    className="w-full bg-slate-50 dark:bg-[#06070A] border border-slate-300 dark:border-white/[0.08] rounded-lg px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
                   />
                 </div>
 
+                {mode === 'register' && !registrationsOpen && (
+                  <div className="text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/10 border border-amber-300 dark:border-amber-500/30 rounded-lg px-3 py-2">
+                    New account registrations are currently paused by site administrators. Existing players can still sign in.
+                  </div>
+                )}
+
                 {error && (
-                  <div className="text-xs text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-500/10 border border-rose-300 dark:border-rose-500/30 rounded-lg px-3 py-2">
+                  <div className="text-xs text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-500/10 border border-red-300 dark:border-red-500/30 rounded-lg px-3 py-2">
                     {error}
                   </div>
                 )}
 
                 <button
                   type="submit"
-                  disabled={loading}
-                  className="w-full py-2.5 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition-colors cursor-pointer disabled:opacity-50"
+                  disabled={loading || (mode === 'register' && !registrationsOpen)}
+                  className="w-full py-2.5 px-4 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-bold text-sm transition-colors cursor-pointer disabled:opacity-50"
                 >
-                  {mode === 'login' ? 'Sign In' : 'Create Account'}
+                  {mode === 'login' ? 'Sign In' : registrationsOpen ? 'Create Account' : 'Registrations Paused'}
                 </button>
               </form>
             </>

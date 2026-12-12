@@ -3,37 +3,109 @@
 
 @theme {
   --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Bricolage Grotesque", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 :root {
-  --valence-bg: #F4F6FA;
-  --valence-text: #0F172A;
+  --valence-bg: #F2F5FC;
+  --valence-surface: #FFFFFF;
+  --valence-inset: #E9EEF9;
+  --valence-text: #0B1120;
   --valence-track: #E2E8F0;
-  --valence-thumb: #CBD5E1;
-  --valence-thumb-hover: #94A3B8;
+  --valence-thumb: #94A3B8;
+  --valence-thumb-hover: #3B82F6;
   color-scheme: light;
 }
 
 .dark {
-  --valence-bg: #0B0E14;
-  --valence-text: #F1F5F9;
-  --valence-track: #0B0E14;
-  --valence-thumb: #232B3E;
-  --valence-thumb-hover: #334155;
+  --valence-bg: #070914;
+  --valence-surface: #0E1324;
+  --valence-inset: #090D1A;
+  --valence-text: #F8FAFC;
+  --valence-track: #070914;
+  --valence-thumb: #1E293B;
+  --valence-thumb-hover: #06B6D4;
   color-scheme: dark;
 }
 
 @layer base {
+  html {
+    font-size: 14.5px;
+    overflow-x: clip;
+  }
+
+  @media (min-width: 768px) and (max-width: 1279px) {
+    html {
+      font-size: 13.5px;
+    }
+  }
+
+  @media (min-width: 1280px) and (max-width: 1535px) {
+    html {
+      font-size: 14px;
+    }
+  }
+
+  @media (min-width: 1536px) and (max-width: 1919px) {
+    html {
+      font-size: 15px;
+    }
+  }
+
+  @media (min-width: 1920px) {
+    html {
+      font-size: 16px;
+    }
+  }
+
   html, body {
     background-color: var(--valence-bg);
     color: var(--valence-text);
     font-family: var(--font-sans);
+    overflow-x: clip;
+    max-width: 100%;
   }
+}
+
+.font-display {
+  font-family: var(--font-display);
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.valence-grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(59, 130, 246, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(139, 92, 246, 0.05) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+.valence-spectrum-bar {
+  background: linear-gradient(
+    90deg,
+    #10B981 0%,
+    #06B6D4 20%,
+    #3B82F6 40%,
+    #8B5CF6 60%,
+    #F43F5E 80%,
+    #F59E0B 100%
+  );
+}
+
+/* Keep legacy class alias working smoothly */
+.valence-tricolor-bar {
+  background: linear-gradient(
+    90deg,
+    #10B981 0%,
+    #06B6D4 20%,
+    #3B82F6 40%,
+    #8B5CF6 60%,
+    #F43F5E 80%,
+    #F59E0B 100%
+  );
 }
 
 /* Custom adaptive scrollbar */
@@ -55,15 +127,15 @@
   background: var(--valence-thumb-hover);
 }
 
-/* Game visual animations (compositor-only properties) */
+/* Game & UI compositor-only animations */
 @keyframes valence-pop-in {
   0% {
     opacity: 0;
-    transform: scale(0.55);
+    transform: scale(0.58);
   }
-  70% {
+  68% {
     opacity: 1;
-    transform: scale(1.08);
+    transform: scale(1.07);
   }
   100% {
     opacity: 1;
@@ -71,10 +143,29 @@
   }
 }
 
+@keyframes valence-tile-flip {
+  0% {
+    opacity: 0.4;
+    transform: scale3d(0.4, 1, 1) rotate(-6deg);
+  }
+  60% {
+    opacity: 1;
+    transform: scale3d(1.08, 1.06, 1) rotate(2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale3d(1, 1, 1) rotate(0deg);
+  }
+}
+
 @keyframes valence-card-deal {
   0% {
     opacity: 0;
-    transform: translate3d(0, -16px, 0) scale(0.86) rotate(-4deg);
+    transform: translate3d(0, -18px, 0) scale(0.84) rotate(-5deg);
+  }
+  70% {
+    opacity: 1;
+    transform: translate3d(0, 2px, 0) scale(1.03) rotate(1deg);
   }
   100% {
     opacity: 1;
@@ -86,17 +177,17 @@
   0%, 100% {
     transform: translate3d(0, 0, 0);
   }
-  20% {
-    transform: translate3d(-6px, 3px, 0);
+  18% {
+    transform: translate3d(-7px, 3px, 0);
   }
-  40% {
-    transform: translate3d(6px, -3px, 0);
+  36% {
+    transform: translate3d(7px, -3px, 0);
   }
-  60% {
-    transform: translate3d(-4px, -2px, 0);
+  54% {
+    transform: translate3d(-5px, -2px, 0);
   }
-  80% {
-    transform: translate3d(4px, 2px, 0);
+  72% {
+    transform: translate3d(5px, 2px, 0);
   }
 }
 
@@ -104,28 +195,84 @@
   0% {
     transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
   }
-  25% {
-    transform: translate3d(0, -8px, 0) rotate(-14deg) scale(1.07);
+  22% {
+    transform: translate3d(0, -11px, 0) rotate(-18deg) scale(1.1);
   }
-  50% {
-    transform: translate3d(0, 2px, 0) rotate(12deg) scale(0.95);
+  48% {
+    transform: translate3d(0, 3px, 0) rotate(15deg) scale(0.94);
   }
-  75% {
-    transform: translate3d(0, -4px, 0) rotate(-6deg) scale(1.04);
+  74% {
+    transform: translate3d(0, -5px, 0) rotate(-7deg) scale(1.05);
   }
   100% {
     transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
   }
 }
 
+@keyframes valence-dice-spin {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(0.96);
+  }
+  50% {
+    transform: translate3d(0, -8px, 0) rotate(180deg) scale(1.06);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotate(360deg) scale(0.96);
+  }
+}
+
 @keyframes valence-win-ring {
   0% {
-    opacity: 0.75;
-    transform: scale(0.6);
+    opacity: 0.85;
+    transform: scale(0.55);
   }
   100% {
     opacity: 0;
-    transform: scale(1.55);
+    transform: scale(1.65);
+  }
+}
+
+@keyframes valence-win-burst {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.75) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.5) rotate(28deg);
+  }
+}
+
+@keyframes valence-rocket-hover {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(2px, -5px, 0) rotate(3deg);
+  }
+}
+
+@keyframes valence-prism-spin {
+  0% {
+    transform: rotate(0deg) scale(1.04);
+  }
+  50% {
+    transform: rotate(180deg) scale(1.08);
+  }
+  100% {
+    transform: rotate(360deg) scale(1.04);
+  }
+}
+
+@keyframes valence-slot-bounce {
+  0% {
+    transform: scale(0.92);
+  }
+  50% {
+    transform: scale(1.09);
+  }
+  100% {
+    transform: scale(1.03);
   }
 }
 
@@ -135,13 +282,54 @@
     opacity: 0.45;
   }
   50% {
-    transform: translate3d(0, -10px, 0) scale(1.06);
-    opacity: 0.75;
+    transform: translate3d(0, -10px, 0) scale(1.07);
+    opacity: 0.78;
+  }
+}
+
+@keyframes valence-fade-up {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes valence-aurora-drift {
+  0%, 100% {
+    transform: translate3d(-4%, -2%, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(4%, 3%, 0) scale(1.08);
+  }
+}
+
+@keyframes valence-shimmer-sweep {
+  0% {
+    transform: translate3d(-120%, 0, 0) skewX(-18deg);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.55;
+  }
+  65% {
+    opacity: 0.25;
+  }
+  100% {
+    transform: translate3d(220%, 0, 0) skewX(-18deg);
+    opacity: 0;
   }
 }
 
 .animate-game-pop {
   animation: valence-pop-in 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-tile-flip {
+  animation: valence-tile-flip 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .animate-card-deal {
@@ -153,24 +341,76 @@
 }
 
 .animate-dice-tumble {
-  animation: valence-dice-tumble 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: valence-dice-tumble 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-dice-spin {
+  animation: valence-dice-spin 480ms linear infinite;
 }
 
 .animate-win-ring {
-  animation: valence-win-ring 560ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: valence-win-ring 580ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-win-burst {
+  animation: valence-win-burst 680ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-rocket-hover {
+  animation: valence-rocket-hover 900ms ease-in-out infinite;
+}
+
+.animate-prism-spin {
+  animation: valence-prism-spin 1.4s linear infinite;
+}
+
+.animate-slot-bounce {
+  animation: valence-slot-bounce 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .animate-ambient-float {
   animation: valence-ambient-float 5.5s ease-in-out infinite;
 }
 
+.animate-fade-up {
+  animation: valence-fade-up 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-aurora {
+  animation: valence-aurora-drift 11s ease-in-out infinite;
+}
+
+.animate-shimmer-sweep {
+  animation: valence-shimmer-sweep 5.5s ease-in-out infinite;
+}
+
+.valence-card-hover {
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 200ms cubic-bezier(0.16, 1, 0.3, 1), border-color 200ms ease;
+}
+
+.valence-card-hover:hover {
+  transform: translate3d(0, -3px, 0);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-game-pop,
+  .animate-tile-flip,
   .animate-card-deal,
   .animate-board-shake,
   .animate-dice-tumble,
+  .animate-dice-spin,
   .animate-win-ring,
-  .animate-ambient-float {
+  .animate-win-burst,
+  .animate-rocket-hover,
+  .animate-prism-spin,
+  .animate-slot-bounce,
+  .animate-ambient-float,
+  .animate-fade-up,
+  .animate-aurora,
+  .animate-shimmer-sweep {
     animation: none !important;
+  }
+  .valence-card-hover:hover {
+    transform: none;
   }
 }

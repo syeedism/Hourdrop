@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Bell, LogOut, MessageSquare, Moon, Sun, Wallet, X } from 'lucide-react';
+import { AlertTriangle, Bell, ExternalLink, LogOut, Megaphone, Menu, MessageSquare, Wallet, X } from 'lucide-react';
 import { applyTheme, getStoredTheme, type ThemeMode } from './lib/theme';
 import {
   apiRequest,
@@ -12,17 +12,9 @@ import {
   getCurrentFirebaseIdToken,
   signOutFirebase,
   subscribeFirebaseAuth,
-  testFirestoreConnection,
   waitForFirebaseAuthReady,
 } from './lib/firebase';
-import {
-  fetchPublicStateFromFirestore,
-  pullAdminStateFromFirestore,
-  pullCurrentPlayerFromFirestore,
-  pushAdminStateToFirestore,
-  syncCurrentPlayerToFirestore,
-  syncPlatformRainStateToFirestore,
-} from './lib/firestoreSync';
+import { DEFAULT_SITE_SETTINGS } from './lib/siteSettings';
 import {
   registerNotificationServiceWorker,
   sendAdminPhoneNotification,
@@ -30,26 +22,28 @@ import {
 import { soundFX } from './lib/sound';
 import type {
   AdminTxRequestAlert,
-  AdminUserRow,
   BetRecord,
-  BotUserRow,
-  CashCodeRecord,
   ChatMessage,
   ClientUser,
   CoinDropRecord,
   DepositCurrencyConfig,
+  GameType,
   PromoBannerConfig,
   RainConfig,
   RainRound,
+  SiteSettings,
   SupportMessage,
   TransactionRecord,
   TriviaDropRecord,
   TxNotification,
+  WagerRaceRecord,
 } from './types';
 import { formatUsd } from './components/CryptoIcon';
 import { AuthModal } from './components/AuthModal';
 import { ProvablyFairModal } from './components/ProvablyFairModal';
 import { ChatSidebar } from './components/ChatSidebar';
+import { AppSidebar, type AppSectionId } from './components/AppSidebar';
+import { HomeView } from './components/HomeView';
 import { GamesHub } from './components/games/GamesHub';
 import { RainView } from './components/RainView';
 import { WalletView } from './components/WalletView';
@@ -61,7 +55,7 @@ import { NotificationBar, NotificationBell } from './components/NotificationBar'
 import { PersonalChatBox } from './components/PersonalChatBox';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallPrompt';
 
-type SectionId = 'games' | 'rain' | 'wallet' | 'profile' | 'security' | 'admin';
+type SectionId = AppSectionId;
 
 const DEFAULT_RAIN_CONFIG: RainConfig = {
   rewardPercent: 0.3,
@@ -79,6 +73,18 @@ const DEFAULT_RAIN_CONFIG: RainConfig = {
   wagerRainIntervalMinutes: 60,
   wagerRainJoinWindowMinutes: 5,
   rates: { USDT: 1 },
+  gameHouseEdges: {
+    mines: 1,
+    dice: 1,
+    tower: 1,
+    blackjack: 0.5,
+    baccarat: 1,
+    limbo: 1,
+    keno: 1,
+    crash: 1,
+    slide: 1,
+    color_game: 1,
+  },
 };
 
 function buildUserNotificationsFromTxs(txs: TransactionRecord[]): TxNotification[] {
@@ -111,10 +117,16 @@ function buildUserNotificationsFromTxs(txs: TransactionRecord[]): TxNotification
 }
 
 export default function App() {
-  const [section, setSection] = useState<SectionId>('games');
+  const [section, setSection] = useState<SectionId>('home');
+  const [activeGame, setActiveGame] = useState<GameType>('mines');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth < 1280
+  );
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [theme, setTheme] = useState<ThemeMode>(() => applyTheme(getStoredTheme()));
   const [user, setUser] = useState<ClientUser | null>(null);
   const [rainConfig, setRainConfig] = useState<RainConfig>(DEFAULT_RAIN_CONFIG);
+  const [siteSettings, setSiteSettings] = useState<SiteSettings>(DEFAULT_SITE_SETTINGS);
   const [promoBanners, setPromoBanners] = useState<PromoBannerConfig[]>([]);
   const [depositCurrencies, setDepositCurrencies] = useState<DepositCurrencyConfig[]>([]);
   const [currentRainRound, setCurrentRainRound] = useState<RainRound | null>(null);
@@ -123,6 +135,7 @@ export default function App() {
   const [currentWagerRainRound, setCurrentWagerRainRound] = useState<RainRound | null>(null);
   const [nextWagerRainAt, setNextWagerRainAt] = useState<number>(Date.now() + 60 * 60_000);
   const [wagerRainHistory, setWagerRainHistory] = useState<RainRound[]>([]);
+  const [wagerRaces, setWagerRaces] = useState<WagerRaceRecord[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [pinnedChatMessage, setPinnedChatMessage] = useState<ChatMessage | null>(null);
   const [coinDrops, setCoinDrops] = useState<CoinDropRecord[]>([]);
@@ -134,6 +147,9 @@ export default function App() {
   const [fairnessModalOpen, setFairnessModalOpen] = useState(false);
   const [inspectBet, setInspectBet] = useState<BetRecord | null>(null);
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
+  const [desktopChatOpen, setDesktopChatOpen] = useState(
+    () => typeof window === 'undefined' || window.innerWidth >= 1180
+  );
   const [walletRefreshTick, setWalletRefreshTick] = useState(0);
   const [adminQueueTick, setAdminQueueTick] = useState(0);
   const [focusPersonalChatUserId, setFocusPersonalChatUserId] = useState<string | null>(null);
@@ -157,35 +173,8 @@ export default function App() {
   const serverBootIdRef = useRef<string | null>(null);
   const resumePromiseRef = useRef<Promise<ClientUser | null> | null>(null);
   const explicitSignOutRef = useRef<boolean>(false);
-  const adminHydratedBootIdRef = useRef<string | null>(null);
-  const adminHydrationPromiseRef = useRef<Promise<void> | null>(null);
-  const adminSyncPromiseRef = useRef<Promise<void> | null>(null);
-  const adminSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const rainStateSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const userRef = useRef<ClientUser | null>(null);
   const themeRef = useRef<ThemeMode>(theme);
-  const transactionsRef = useRef<TransactionRecord[]>([]);
-  const txSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const rainStateRef = useRef<{
-    currentRainRound: RainRound | null;
-    nextRainAt: number;
-    rainHistory: RainRound[];
-    currentWagerRainRound: RainRound | null;
-    nextWagerRainAt: number;
-    wagerRainHistory: RainRound[];
-    coinDrops: CoinDropRecord[];
-    triviaDrops: TriviaDropRecord[];
-  }>({
-    currentRainRound,
-    nextRainAt,
-    rainHistory,
-    currentWagerRainRound,
-    nextWagerRainAt,
-    wagerRainHistory,
-    coinDrops,
-    triviaDrops,
-  });
 
   useEffect(() => {
     userRef.current = user;
@@ -196,106 +185,29 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
-    rainStateRef.current = {
-      currentRainRound,
-      nextRainAt,
-      rainHistory,
-      currentWagerRainRound,
-      nextWagerRainAt,
-      wagerRainHistory,
-      coinDrops,
-      triviaDrops,
-    };
-  }, [
-    currentRainRound,
-    nextRainAt,
-    rainHistory,
-    currentWagerRainRound,
-    nextWagerRainAt,
-    wagerRainHistory,
-    coinDrops,
-    triviaDrops,
-  ]);
+    document.title = `${siteSettings.siteName || 'Valence'} — Provably Fair USDT Casino`;
+  }, [siteSettings.siteName]);
 
-  const scheduleRainStateSync = useCallback((delayMs = 2200) => {
-    if (!auth.currentUser) return;
-    if (rainStateSyncTimerRef.current) clearTimeout(rainStateSyncTimerRef.current);
-    rainStateSyncTimerRef.current = setTimeout(() => {
-      rainStateSyncTimerRef.current = null;
-      if (!auth.currentUser) return;
-      void syncPlatformRainStateToFirestore(rainStateRef.current).catch((err) => {
-        console.error('Firestore rain_state sync error:', err);
-      });
-    }, delayMs);
-  }, []);
-
-  const persistPlayerToFirestore = useCallback(
-    async (
-      activeUser: ClientUser,
-      refreshTransactions = false,
-      explicitTheme?: ThemeMode
-    ) => {
-      if (!auth.currentUser) return;
-      const targetTheme = explicitTheme || themeRef.current;
-      await syncCurrentPlayerToFirestore(activeUser, transactionsRef.current, targetTheme).catch(
-        (err) => {
-          console.error('Firestore player sync error:', err);
-        }
-      );
-
-      const syncTxs = async (targetUser: ClientUser) => {
-        if (!getSessionToken() || explicitSignOutRef.current || !auth.currentUser) return;
-        try {
-          const walletRes = await apiRequest<{ transactions: TransactionRecord[] }>('/api/wallet');
-          if (Array.isArray(walletRes.transactions)) {
-            transactionsRef.current = walletRes.transactions;
-            setUserNotifications((prev) => {
-              const existingIds = new Set(prev.map((n) => n.id));
-              const derived = buildUserNotificationsFromTxs(walletRes.transactions);
-              const merged = [...prev];
-              for (const d of derived) {
-                if (!existingIds.has(d.id)) merged.push(d);
-              }
-              return merged.slice(0, 40);
-            });
-            await syncCurrentPlayerToFirestore(
-              userRef.current || targetUser,
-              walletRes.transactions,
-              themeRef.current
-            );
-          }
-        } catch (err) {
-          console.error('Failed to fetch wallet transactions for Firestore sync:', err);
-        }
-      };
-
-      if (refreshTransactions) {
-        if (txSyncTimerRef.current) {
-          clearTimeout(txSyncTimerRef.current);
-          txSyncTimerRef.current = null;
-        }
-        await syncTxs(activeUser);
-      } else {
-        if (txSyncTimerRef.current) clearTimeout(txSyncTimerRef.current);
-        txSyncTimerRef.current = setTimeout(() => {
-          txSyncTimerRef.current = null;
-          void syncTxs(activeUser);
-        }, 1200);
+  const applySiteSettingsFromPayload = useCallback(
+    (incoming?: SiteSettings | null, rc?: RainConfig | null) => {
+      const next = incoming ?? rc?.siteSettings;
+      if (next) {
+        setSiteSettings({ ...DEFAULT_SITE_SETTINGS, ...next });
       }
     },
     []
   );
 
-  const handleSetTheme = useCallback(
-    (nextTheme: ThemeMode) => {
-      const applied = applyTheme(nextTheme);
-      setTheme(applied);
-      if (userRef.current) {
-        void persistPlayerToFirestore(userRef.current, false, applied);
-      }
-    },
-    [persistPlayerToFirestore]
-  );
+  const handleSetTheme = useCallback((nextTheme: ThemeMode) => {
+    const applied = applyTheme(nextTheme);
+    setTheme(applied);
+    if (userRef.current) {
+      void apiRequest('/api/profile/theme', {
+        method: 'POST',
+        body: JSON.stringify({ theme: applied }),
+      }).catch(() => undefined);
+    }
+  }, []);
 
   const handleToggleTheme = useCallback(() => {
     const next: ThemeMode = themeRef.current === 'dark' ? 'light' : 'dark';
@@ -319,202 +231,6 @@ export default function App() {
     []
   );
 
-  const pushAdminSnapshotSafely = useCallback(
-    async (snapshot: {
-      rainConfig: RainConfig;
-      promoBanners: PromoBannerConfig[];
-      depositCurrencies?: DepositCurrencyConfig[];
-      cashCodes?: CashCodeRecord[];
-      bots: BotUserRow[];
-      users: AdminUserRow[];
-      transactions: TransactionRecord[];
-    }) => {
-      if (adminHydrationPromiseRef.current) {
-        await adminHydrationPromiseRef.current;
-      }
-      const curBoot = serverBootIdRef.current || 'boot';
-      if (adminHydratedBootIdRef.current !== curBoot) {
-        return;
-      }
-      await pushAdminStateToFirestore(snapshot);
-    },
-    []
-  );
-
-  const syncAdminSnapshotToFirestore = useCallback(async () => {
-    if (!userRef.current?.isAdmin || !getSessionToken() || explicitSignOutRef.current) return;
-    if (adminSyncPromiseRef.current) {
-      await adminSyncPromiseRef.current;
-      return;
-    }
-    const run = async () => {
-      try {
-        if (adminHydrationPromiseRef.current) {
-          await adminHydrationPromiseRef.current;
-        }
-        const curBoot = serverBootIdRef.current || 'boot';
-        if (adminHydratedBootIdRef.current !== curBoot) return;
-        const overview = await apiRequest<{
-          rainConfig: RainConfig;
-          promoBanners?: PromoBannerConfig[];
-          depositCurrencies?: DepositCurrencyConfig[];
-          cashCodes?: CashCodeRecord[];
-          bots: BotUserRow[];
-          users: AdminUserRow[];
-          allTransactions?: TransactionRecord[];
-          walletRequests?: TransactionRecord[];
-        }>('/api/admin/overview');
-        await pushAdminSnapshotSafely({
-          rainConfig: overview.rainConfig,
-          promoBanners: Array.isArray(overview.promoBanners) ? overview.promoBanners : [],
-          depositCurrencies: Array.isArray(overview.depositCurrencies)
-            ? overview.depositCurrencies
-            : [],
-          cashCodes: Array.isArray(overview.cashCodes) ? overview.cashCodes : [],
-          bots: overview.bots || [],
-          users: overview.users || [],
-          transactions: overview.allTransactions || overview.walletRequests || [],
-        });
-      } catch (err) {
-        console.error('Background Firestore admin sync error:', err);
-      } finally {
-        adminSyncPromiseRef.current = null;
-      }
-    };
-    const p = run();
-    adminSyncPromiseRef.current = p;
-    await p;
-  }, [pushAdminSnapshotSafely]);
-
-  const scheduleAdminBackgroundSync = useCallback(
-    (delayMs = 1200) => {
-      if (!userRef.current?.isAdmin) return;
-      if (adminSyncTimerRef.current) {
-        clearTimeout(adminSyncTimerRef.current);
-      }
-      adminSyncTimerRef.current = setTimeout(() => {
-        adminSyncTimerRef.current = null;
-        void syncAdminSnapshotToFirestore();
-      }, delayMs);
-    },
-    [syncAdminSnapshotToFirestore]
-  );
-
-  // Hydrate server from Firestore when Admin signs in or server restarts
-  const ensureAdminHydrated = useCallback(
-    async (force = false) => {
-      const curBoot = serverBootIdRef.current || 'boot';
-      if (!force && adminHydratedBootIdRef.current === curBoot) {
-        if (adminHydrationPromiseRef.current) {
-          await adminHydrationPromiseRef.current;
-        }
-        return;
-      }
-      if (adminHydrationPromiseRef.current && !force) {
-        await adminHydrationPromiseRef.current;
-        return;
-      }
-
-      const runHydration = async () => {
-        try {
-          const fsState = await pullAdminStateFromFirestore();
-          if (!fsState) return;
-
-          if (
-            fsState.rainConfig ||
-            fsState.promoBanners.length > 0 ||
-            fsState.depositCurrencies.length > 0 ||
-            fsState.cashCodes.length > 0 ||
-            fsState.bots.length > 0 ||
-            fsState.users.length > 0 ||
-            fsState.transactions.length > 0
-          ) {
-            const res = await apiRequest<{
-              ok: boolean;
-              restored: {
-                users: number;
-                banners: number;
-                currencies?: number;
-                cashCodes?: number;
-                bots: number;
-                transactions: number;
-              };
-            }>('/api/admin/hydrate', {
-              method: 'POST',
-              body: JSON.stringify({
-                rainConfig: fsState.rainConfig,
-                promoBanners: fsState.promoBanners,
-                depositCurrencies: fsState.depositCurrencies,
-                cashCodes: fsState.cashCodes,
-                bots: fsState.bots,
-                users: fsState.users,
-                transactions: fsState.transactions,
-              }),
-            });
-            if (
-              res.restored.users > 0 ||
-              res.restored.banners > 0 ||
-              (res.restored.currencies || 0) > 0 ||
-              (res.restored.cashCodes || 0) > 0 ||
-              res.restored.bots > 0 ||
-              res.restored.transactions > 0
-            ) {
-              setAdminQueueTick((t) => t + 1);
-            }
-          }
-
-          // Hydrate pending Admin alerts directly from recovered transactions
-          const usersById = new Map(fsState.users.map((u) => [String(u.id), u]));
-          const pendingAlerts: AdminTxRequestAlert[] = fsState.transactions
-            .filter(
-              (t) =>
-                (t.type === 'deposit' || t.type === 'withdrawal') && t.status === 'pending'
-            )
-            .slice(0, 20)
-            .map((t) => {
-              const owner = usersById.get(String(t.userId));
-              return {
-                id: `req_${String(t.id)}`,
-                txId: String(t.id),
-                userId: String(t.userId),
-                username: String(owner?.username || 'Player'),
-                email: String(owner?.email || ''),
-                type: t.type as 'deposit' | 'withdrawal',
-                amount: Math.abs(Number(t.amount) || 0),
-                network: typeof t.network === 'string' ? t.network : undefined,
-                address: typeof t.address === 'string' ? t.address : undefined,
-                txHash: typeof t.txHash === 'string' ? t.txHash : undefined,
-                createdAt: Number(t.createdAtMs) || Date.now(),
-                read: false,
-              };
-            });
-          if (pendingAlerts.length > 0) {
-            setAdminAlerts((prev) => {
-              const existing = new Set(prev.map((a) => a.id));
-              const next = [...prev];
-              for (const alert of pendingAlerts) {
-                if (!existing.has(alert.id)) next.push(alert);
-              }
-              return next.slice(0, 40);
-            });
-          }
-
-          adminHydratedBootIdRef.current = curBoot;
-          scheduleAdminBackgroundSync(800);
-        } catch (err) {
-          console.error('Admin Firestore hydration failed:', err);
-        } finally {
-          adminHydrationPromiseRef.current = null;
-        }
-      };
-
-      const p = runHydration();
-      adminHydrationPromiseRef.current = p;
-      await p;
-    },
-    [scheduleAdminBackgroundSync]
-  );
-
   const syncWebSocketToken = useCallback((token: string | null) => {
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN && token) {
@@ -522,7 +238,7 @@ export default function App() {
     }
   }, []);
 
-  // Automatically restore any Firebase Auth session (Google OR Email/Password) directly from Firestore
+  // Automatically restore Firebase Auth session directly against PostgreSQL
   const attemptAutoResume = useCallback(async (): Promise<ClientUser | null> => {
     if (explicitSignOutRef.current) return null;
     if (resumePromiseRef.current) {
@@ -534,10 +250,6 @@ export default function App() {
         await waitForFirebaseAuthReady();
         const fbToken = await getCurrentFirebaseIdToken(false);
         if (!fbToken || !auth.currentUser) return null;
-
-        const fsPlayer = await pullCurrentPlayerFromFirestore(auth.currentUser.uid).catch(
-          () => null
-        );
 
         const res = await apiRequest<{
           token: string;
@@ -551,27 +263,14 @@ export default function App() {
         if (res.token && res.user) {
           setSessionToken(res.token);
           setUser(res.user);
-          const txs =
-            res.transactions && res.transactions.length > 0
-              ? res.transactions
-              : fsPlayer?.transactions || [];
-          transactionsRef.current = txs;
+          const txs = Array.isArray(res.transactions) ? res.transactions : [];
           setUserNotifications(buildUserNotificationsFromTxs(txs));
 
-          if (fsPlayer?.theme && fsPlayer.theme !== themeRef.current) {
-            setTheme(applyTheme(fsPlayer.theme));
+          if (res.user.theme && res.user.theme !== themeRef.current) {
+            setTheme(applyTheme(res.user.theme));
           }
 
           syncWebSocketToken(res.token);
-          if (res.user.isAdmin) {
-            await ensureAdminHydrated(true);
-          } else {
-            void syncCurrentPlayerToFirestore(
-              res.user,
-              txs,
-              fsPlayer?.theme || themeRef.current
-            );
-          }
           return res.user;
         }
         return null;
@@ -586,13 +285,14 @@ export default function App() {
     const promise = runResume();
     resumePromiseRef.current = promise;
     return await promise;
-  }, [ensureAdminHydrated, syncWebSocketToken]);
+  }, [syncWebSocketToken]);
 
   const refreshBootstrap = useCallback(async () => {
     try {
       const res = await apiRequest<{
         user: ClientUser | null;
         rainConfig: RainConfig;
+        siteSettings?: SiteSettings;
         promoBanners?: PromoBannerConfig[];
         depositCurrencies?: DepositCurrencyConfig[];
         currentRainRound: RainRound | null;
@@ -601,6 +301,7 @@ export default function App() {
         currentWagerRainRound?: RainRound | null;
         nextWagerRainAt?: number;
         wagerRainHistory?: RainRound[];
+        wagerRaces?: WagerRaceRecord[];
         chatMessages: ChatMessage[];
         pinnedChatMessage?: ChatMessage | null;
         coinDrops?: CoinDropRecord[];
@@ -610,25 +311,36 @@ export default function App() {
         serverBootId?: string;
       }>('/api/bootstrap');
 
-      const bootChanged =
-        Boolean(res.serverBootId) &&
-        serverBootIdRef.current !== null &&
-        serverBootIdRef.current !== res.serverBootId;
       if (res.serverBootId) {
         serverBootIdRef.current = res.serverBootId;
       }
 
       if (res.user) {
         setUser(res.user);
-        void persistPlayerToFirestore(res.user, true);
-        if (res.user.isAdmin) {
-          void ensureAdminHydrated(bootChanged);
+        if (res.user.theme && res.user.theme !== themeRef.current) {
+          setTheme(applyTheme(res.user.theme));
         }
+        void apiRequest<{ transactions: TransactionRecord[] }>('/api/wallet')
+          .then((walletRes) => {
+            if (Array.isArray(walletRes.transactions)) {
+              setUserNotifications((prev) => {
+                const existingIds = new Set(prev.map((n) => n.id));
+                const derived = buildUserNotificationsFromTxs(walletRes.transactions);
+                const merged = [...prev];
+                for (const d of derived) {
+                  if (!existingIds.has(d.id)) merged.push(d);
+                }
+                return merged.slice(0, 40);
+              });
+            }
+          })
+          .catch(() => undefined);
       } else {
         const resumed = await attemptAutoResume();
         if (resumed) {
           const retry = await apiRequest<{
             rainConfig: RainConfig;
+            siteSettings?: SiteSettings;
             promoBanners?: PromoBannerConfig[];
             depositCurrencies?: DepositCurrencyConfig[];
             currentRainRound: RainRound | null;
@@ -637,6 +349,7 @@ export default function App() {
             currentWagerRainRound?: RainRound | null;
             nextWagerRainAt?: number;
             wagerRainHistory?: RainRound[];
+            wagerRaces?: WagerRaceRecord[];
             chatMessages: ChatMessage[];
             pinnedChatMessage?: ChatMessage | null;
             coinDrops?: CoinDropRecord[];
@@ -645,24 +358,16 @@ export default function App() {
             onlineCount: number;
           }>('/api/bootstrap');
           setRainConfig(retry.rainConfig);
+          applySiteSettingsFromPayload(retry.siteSettings, retry.rainConfig);
           if (Array.isArray(retry.promoBanners)) {
-            if (retry.promoBanners.length > 0) {
-              setPromoBanners(retry.promoBanners);
-            } else {
-              const fsPublic = await fetchPublicStateFromFirestore().catch(() => null);
-              setPromoBanners(
-                fsPublic && fsPublic.promoBanners.length > 0
-                  ? fsPublic.promoBanners
-                  : retry.promoBanners
-              );
-            }
+            setPromoBanners(retry.promoBanners);
           }
           if (Array.isArray(retry.depositCurrencies)) {
             setDepositCurrencies(retry.depositCurrencies);
           }
           setCurrentRainRound(retry.currentRainRound);
           setNextRainAt(retry.nextRainAt);
-          setRainHistory(retry.rainHistory);
+          setRainHistory(Array.isArray(retry.rainHistory) ? retry.rainHistory : []);
           if (retry.currentWagerRainRound !== undefined) {
             setCurrentWagerRainRound(retry.currentWagerRainRound);
           }
@@ -672,7 +377,10 @@ export default function App() {
           if (Array.isArray(retry.wagerRainHistory)) {
             setWagerRainHistory(retry.wagerRainHistory);
           }
-          setChatMessages(retry.chatMessages);
+          if (Array.isArray(retry.wagerRaces)) {
+            setWagerRaces(retry.wagerRaces);
+          }
+          setChatMessages(Array.isArray(retry.chatMessages) ? retry.chatMessages : []);
           setPinnedChatMessage(retry.pinnedChatMessage || null);
           if (Array.isArray(retry.coinDrops)) {
             setCoinDrops(retry.coinDrops);
@@ -680,31 +388,23 @@ export default function App() {
           if (Array.isArray(retry.triviaDrops)) {
             setTriviaDrops(retry.triviaDrops);
           }
-          setRecentBets(retry.recentBets);
+          setRecentBets(Array.isArray(retry.recentBets) ? retry.recentBets : []);
           setOnlineCount(retry.onlineCount);
           return;
         }
       }
 
       setRainConfig(res.rainConfig);
+      applySiteSettingsFromPayload(res.siteSettings, res.rainConfig);
       if (Array.isArray(res.promoBanners)) {
-        if (res.promoBanners.length > 0) {
-          setPromoBanners(res.promoBanners);
-        } else {
-          const fsPublic = await fetchPublicStateFromFirestore().catch(() => null);
-          if (fsPublic && fsPublic.promoBanners.length > 0) {
-            setPromoBanners(fsPublic.promoBanners);
-          } else {
-            setPromoBanners(res.promoBanners);
-          }
-        }
+        setPromoBanners(res.promoBanners);
       }
       if (Array.isArray(res.depositCurrencies)) {
         setDepositCurrencies(res.depositCurrencies);
       }
       setCurrentRainRound(res.currentRainRound);
       setNextRainAt(res.nextRainAt);
-      setRainHistory(res.rainHistory);
+      setRainHistory(Array.isArray(res.rainHistory) ? res.rainHistory : []);
       if (res.currentWagerRainRound !== undefined) {
         setCurrentWagerRainRound(res.currentWagerRainRound);
       }
@@ -714,7 +414,10 @@ export default function App() {
       if (Array.isArray(res.wagerRainHistory)) {
         setWagerRainHistory(res.wagerRainHistory);
       }
-      setChatMessages(res.chatMessages);
+      if (Array.isArray(res.wagerRaces)) {
+        setWagerRaces(res.wagerRaces);
+      }
+      setChatMessages(Array.isArray(res.chatMessages) ? res.chatMessages : []);
       setPinnedChatMessage(res.pinnedChatMessage || null);
       if (Array.isArray(res.coinDrops)) {
         setCoinDrops(res.coinDrops);
@@ -722,24 +425,23 @@ export default function App() {
       if (Array.isArray(res.triviaDrops)) {
         setTriviaDrops(res.triviaDrops);
       }
-      setRecentBets(res.recentBets);
+      setRecentBets(Array.isArray(res.recentBets) ? res.recentBets : []);
       setOnlineCount(res.onlineCount);
     } catch (err) {
       console.error('Bootstrap error:', err);
     }
-  }, [attemptAutoResume, ensureAdminHydrated, persistPlayerToFirestore]);
+  }, [applySiteSettingsFromPayload, attemptAutoResume]);
 
   useEffect(() => {
     registerUnauthorizedResumeHandler(async () => {
       if (explicitSignOutRef.current) return false;
       const resumed = await attemptAutoResume();
-      return Boolean(resumed && getSessionToken());
+      return Boolean(resumed);
     });
   }, [attemptAutoResume]);
 
   useEffect(() => {
     let active = true;
-    void testFirestoreConnection();
     void registerNotificationServiceWorker();
 
     const boot = async () => {
@@ -770,24 +472,11 @@ export default function App() {
     });
 
     const handleResumeTrigger = () => {
-      if (document.visibilityState === 'hidden') {
-        if (userRef.current) {
-          void persistPlayerToFirestore(userRef.current, false);
-        }
-        if (userRef.current?.isAdmin) {
-          void syncAdminSnapshotToFirestore();
-        }
-        if (auth.currentUser) {
-          void syncPlatformRainStateToFirestore(rainStateRef.current);
-        }
-        return;
-      }
+      if (document.visibilityState === 'hidden') return;
       if (!userRef.current && !explicitSignOutRef.current) {
         void attemptAutoResume().then((resumed) => {
           if (resumed) void refreshBootstrap();
         });
-      } else if (userRef.current) {
-        void persistPlayerToFirestore(userRef.current, false);
       }
     };
 
@@ -800,7 +489,7 @@ export default function App() {
       window.removeEventListener('online', handleResumeTrigger);
       document.removeEventListener('visibilitychange', handleResumeTrigger);
     };
-  }, [refreshBootstrap, attemptAutoResume, persistPlayerToFirestore, syncAdminSnapshotToFirestore]);
+  }, [refreshBootstrap, attemptAutoResume]);
 
   // WebSocket real-time synchronization
   useEffect(() => {
@@ -827,6 +516,7 @@ export default function App() {
             const d = payload.data as {
               onlineCount: number;
               rainConfig: RainConfig;
+              siteSettings?: SiteSettings;
               promoBanners?: PromoBannerConfig[];
               depositCurrencies?: DepositCurrencyConfig[];
               currentRainRound: RainRound | null;
@@ -835,6 +525,7 @@ export default function App() {
               currentWagerRainRound?: RainRound | null;
               nextWagerRainAt?: number;
               wagerRainHistory?: RainRound[];
+              wagerRaces?: WagerRaceRecord[];
               chatMessages: ChatMessage[];
               pinnedChatMessage?: ChatMessage | null;
               coinDrops?: CoinDropRecord[];
@@ -855,6 +546,7 @@ export default function App() {
 
             setOnlineCount(d.onlineCount);
             setRainConfig(d.rainConfig);
+            applySiteSettingsFromPayload(d.siteSettings, d.rainConfig);
             if (Array.isArray(d.promoBanners) && d.promoBanners.length > 0) {
               setPromoBanners(d.promoBanners);
             }
@@ -863,7 +555,7 @@ export default function App() {
             }
             setCurrentRainRound(d.currentRainRound);
             setNextRainAt(d.nextRainAt);
-            setRainHistory(d.rainHistory);
+            setRainHistory(Array.isArray(d.rainHistory) ? d.rainHistory : []);
             if (d.currentWagerRainRound !== undefined) {
               setCurrentWagerRainRound(d.currentWagerRainRound);
             }
@@ -873,7 +565,10 @@ export default function App() {
             if (Array.isArray(d.wagerRainHistory)) {
               setWagerRainHistory(d.wagerRainHistory);
             }
-            setChatMessages(d.chatMessages);
+            if (Array.isArray(d.wagerRaces)) {
+              setWagerRaces(d.wagerRaces);
+            }
+            setChatMessages(Array.isArray(d.chatMessages) ? d.chatMessages : []);
             setPinnedChatMessage(d.pinnedChatMessage || null);
             if (Array.isArray(d.coinDrops)) {
               setCoinDrops(d.coinDrops);
@@ -881,7 +576,7 @@ export default function App() {
             if (Array.isArray(d.triviaDrops)) {
               setTriviaDrops(d.triviaDrops);
             }
-            setRecentBets(d.recentBets);
+            setRecentBets(Array.isArray(d.recentBets) ? d.recentBets : []);
           } else if (payload.event === 'presence:count') {
             const d = payload.data as { onlineCount: number };
             setOnlineCount(d.onlineCount);
@@ -897,15 +592,20 @@ export default function App() {
             const d = payload.data as { messageId: string; pinnedMessage: ChatMessage | null };
             setChatMessages((prev) => prev.filter((m) => m.id !== d.messageId));
             setPinnedChatMessage(d.pinnedMessage || null);
+          } else if (payload.event === 'chat:cleared') {
+            setChatMessages([]);
+            setPinnedChatMessage(null);
           } else if (payload.event === 'coindrop:updated') {
             if (Array.isArray(payload.data)) {
               setCoinDrops(payload.data as CoinDropRecord[]);
-              scheduleRainStateSync(2200);
             }
           } else if (payload.event === 'trivia:updated') {
             if (Array.isArray(payload.data)) {
               setTriviaDrops(payload.data as TriviaDropRecord[]);
-              scheduleRainStateSync(2200);
+            }
+          } else if (payload.event === 'wager_race:updated') {
+            if (Array.isArray(payload.data)) {
+              setWagerRaces(payload.data as WagerRaceRecord[]);
             }
           } else if (payload.event === 'support:message') {
             const msg = payload.data as SupportMessage;
@@ -925,7 +625,6 @@ export default function App() {
                 : [{ ...alert, read: false }, ...prev.slice(0, 39)]
             );
             setAdminQueueTick((t) => t + 1);
-            scheduleAdminBackgroundSync(1000);
             if (userRef.current?.isAdmin) {
               soundFX.rain();
               const actionLabel = alert.type === 'deposit' ? 'Deposit' : 'Withdrawal';
@@ -943,6 +642,7 @@ export default function App() {
           } else if (payload.event === 'rain:state') {
             const d = payload.data as {
               rainConfig: RainConfig;
+              siteSettings?: SiteSettings;
               currentRainRound: RainRound | null;
               nextRainAt: number;
               rainHistory: RainRound[];
@@ -951,6 +651,7 @@ export default function App() {
               wagerRainHistory?: RainRound[];
             };
             setRainConfig(d.rainConfig);
+            applySiteSettingsFromPayload(d.siteSettings, d.rainConfig);
             setCurrentRainRound(d.currentRainRound);
             setNextRainAt(d.nextRainAt);
             setRainHistory(d.rainHistory);
@@ -963,8 +664,7 @@ export default function App() {
             if (Array.isArray(d.wagerRainHistory)) {
               setWagerRainHistory(d.wagerRainHistory);
             }
-            scheduleRainStateSync(2200);
-            if (getSessionToken()) {
+            if (getSessionToken() || userRef.current) {
               void refreshBootstrap();
             }
           } else if (payload.event === 'promos:updated') {
@@ -985,15 +685,12 @@ export default function App() {
             };
             showRainJoinedNotification(d);
           } else if (payload.event === 'wallet:updated') {
-            if (getSessionToken()) {
+            if (getSessionToken() || userRef.current) {
               void refreshBootstrap();
               setWalletRefreshTick((t) => t + 1);
             }
           } else if (payload.event === 'admin:wallet_queue') {
             setAdminQueueTick((t) => t + 1);
-            scheduleAdminBackgroundSync(1000);
-          } else if (payload.event === 'admin:sync_needed') {
-            scheduleAdminBackgroundSync(1200);
           } else if (payload.event === 'profile:updated') {
             const d = payload.data as {
               userId: string;
@@ -1021,9 +718,7 @@ export default function App() {
             );
             setUser((prev) => {
               if (prev && prev.id === d.userId) {
-                const updated = { ...prev, username: d.username, avatarUrl: nextAvatar };
-                void persistPlayerToFirestore(updated);
-                return updated;
+                return { ...prev, username: d.username, avatarUrl: nextAvatar };
               }
               return prev;
             });
@@ -1045,17 +740,9 @@ export default function App() {
       closed = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-      if (adminSyncTimerRef.current) clearTimeout(adminSyncTimerRef.current);
-      if (rainStateSyncTimerRef.current) clearTimeout(rainStateSyncTimerRef.current);
       wsRef.current?.close();
     };
-  }, [
-    refreshBootstrap,
-    showRainJoinedNotification,
-    persistPlayerToFirestore,
-    scheduleAdminBackgroundSync,
-    scheduleRainStateSync,
-  ]);
+  }, [applySiteSettingsFromPayload, refreshBootstrap, showRainJoinedNotification]);
 
   useEffect(() => {
     const ws = wsRef.current;
@@ -1064,13 +751,9 @@ export default function App() {
     }
   }, [user?.id]);
 
-  const handleUserUpdate = useCallback(
-    (updated: ClientUser) => {
-      setUser(updated);
-      void persistPlayerToFirestore(updated, true);
-    },
-    [persistPlayerToFirestore]
-  );
+  const handleUserUpdate = useCallback((updated: ClientUser) => {
+    setUser(updated);
+  }, []);
 
   const handleAuthenticated = (
     authedUser: ClientUser,
@@ -1080,105 +763,99 @@ export default function App() {
     explicitSignOutRef.current = false;
     setUser(authedUser);
     if (txs && txs.length > 0) {
-      transactionsRef.current = txs;
       setUserNotifications(buildUserNotificationsFromTxs(txs));
     }
-    if (savedTheme) {
-      setTheme(applyTheme(savedTheme));
+    const targetTheme = savedTheme || authedUser.theme;
+    if (targetTheme) {
+      setTheme(applyTheme(targetTheme));
     }
-    void persistPlayerToFirestore(authedUser, true, savedTheme || themeRef.current);
-    void syncPlatformRainStateToFirestore(rainStateRef.current);
     if (authedUser.isAdmin) {
-      void ensureAdminHydrated(true);
       setSection('admin');
     }
   };
 
   const handleLogout = async () => {
     explicitSignOutRef.current = true;
-    transactionsRef.current = [];
+    await apiRequest('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
     setSessionToken(null);
     setUser(null);
     setUserNotifications([]);
     setAdminAlerts([]);
     if (section === 'admin') {
-      setSection('games');
+      setSection('home');
     }
     await signOutFirebase();
   };
-
-  const handleAdminDataSynced = useCallback(
-    async (snapshot: {
-      rainConfig: RainConfig;
-      promoBanners: PromoBannerConfig[];
-      depositCurrencies?: DepositCurrencyConfig[];
-      cashCodes?: CashCodeRecord[];
-      bots: BotUserRow[];
-      users: AdminUserRow[];
-      transactions: TransactionRecord[];
-    }) => {
-      await pushAdminSnapshotSafely(snapshot);
-    },
-    [pushAdminSnapshotSafely]
-  );
 
   const handleBetCompleted = (bet: BetRecord) => {
     setRecentBets((prev) => (prev.some((b) => b.id === bet.id) ? prev : [bet, ...prev.slice(0, 49)]));
   };
 
-  const navItems: { id: SectionId; label: string }[] = [
-    { id: 'games', label: 'Games' },
-    { id: 'rain', label: 'Hourly Rain' },
-    { id: 'wallet', label: 'Wallet' },
-    { id: 'profile', label: 'Profile' },
-    { id: 'security', label: 'Security' },
-    ...(user?.isAdmin ? [{ id: 'admin' as const, label: 'Admin' }] : []),
-  ];
+  const handleLaunchGame = useCallback((game: GameType) => {
+    setActiveGame(game);
+    setSection('games');
+  }, []);
+
+  const liveWagerRacesCount = wagerRaces.filter((r) => r.status === 'LIVE').length;
+  const liveRainWindowOpen = Boolean(
+    (currentRainRound && currentRainRound.status === 'LIVE') ||
+      (currentWagerRainRound && currentWagerRainRound.status === 'LIVE')
+  );
 
   return (
-    <div className="min-h-screen bg-[#F4F6FA] dark:bg-[#0B0E14] text-slate-900 dark:text-slate-100 flex flex-col transition-colors duration-200">
-      <header className="sticky top-0 z-40 h-[65px] bg-white/95 dark:bg-[#0B0E14]/95 backdrop-blur border-b border-slate-200 dark:border-slate-800/80 px-4 sm:px-6 flex items-center justify-between gap-4 sm:gap-8">
-        <button
-          type="button"
-          onClick={() => setSection('games')}
-          className="text-xl font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          Valence
-        </button>
-
-        <nav className="hidden md:flex items-center gap-7 text-sm font-medium">
-          {navItems.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setSection(item.id)}
-              className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
-                section === item.id
-                  ? 'text-emerald-600 dark:text-emerald-400 border-emerald-600 dark:border-emerald-400'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border-transparent'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </nav>
+    <div className="min-h-dvh w-full max-w-full overflow-x-clip bg-[#F2F5FC] dark:bg-[#070914] text-slate-900 dark:text-slate-100 flex flex-col transition-colors duration-200">
+      <div className="h-[3px] w-full valence-spectrum-bar shrink-0" />
+      <header className="sticky top-0 z-40 h-14 bg-white/95 dark:bg-[#0A0E1B]/95 backdrop-blur-md border-b border-slate-200 dark:border-indigo-300/[0.1] px-3 sm:px-5 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0 shrink-0">
+          <button
+            type="button"
+            onClick={() => setMobileSidebarOpen(true)}
+            className="md:hidden p-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#12182D] border border-slate-200 dark:border-indigo-300/[0.12] text-slate-700 dark:text-slate-200 cursor-pointer"
+            aria-label="Open navigation sidebar"
+          >
+            <Menu className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setSection('home')}
+            className="flex items-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer group"
+          >
+            <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#0F172A] via-[#131D38] to-[#0A1020] border border-cyan-400/40 flex items-center justify-center shadow-sm transition-transform duration-200 group-hover:scale-105 relative overflow-hidden">
+              <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" aria-hidden="true">
+                <path d="M4 5L12 19L20 5" stroke="url(#valenceBrandGrad)" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+                <path d="M8.5 5L12 11.5L15.5 5" stroke="#F59E0B" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+                <circle cx="12" cy="19" r="1.8" fill="#F43F5E" />
+                <defs>
+                  <linearGradient id="valenceBrandGrad" x1="4" y1="5" x2="20" y2="19" gradientUnits="userSpaceOnUse">
+                    <stop stopColor="#10B981" />
+                    <stop offset="0.5" stopColor="#06B6D4" />
+                    <stop offset="1" stopColor="#8B5CF6" />
+                  </linearGradient>
+                </defs>
+              </svg>
+            </span>
+            <span className="font-display text-xl font-extrabold tracking-tight bg-gradient-to-r from-slate-950 via-indigo-900 to-cyan-700 dark:from-white dark:via-cyan-200 dark:to-violet-300 bg-clip-text text-transparent">
+              {siteSettings.siteName || 'Valence'}
+            </span>
+          </button>
+        </div>
 
         <div className="flex items-center gap-2 shrink-0">
           <PWAInstallButton />
 
           <button
             type="button"
-            onClick={handleToggleTheme}
-            className="inline-flex items-center gap-1.5 p-2 sm:px-2.5 sm:py-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#131722] dark:hover:bg-[#1A202E] border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium cursor-pointer transition-colors"
-            title={theme === 'dark' ? 'Switch to Light theme' : 'Switch to Dark theme'}
-            aria-label={theme === 'dark' ? 'Switch to Light theme' : 'Switch to Dark theme'}
+            onClick={() => setDesktopChatOpen((v) => !v)}
+            className={`hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              desktopChatOpen
+                ? 'bg-cyan-500/15 border-cyan-500/45 text-cyan-800 dark:text-cyan-300'
+                : 'bg-slate-100 hover:bg-slate-200 dark:bg-[#12182D] dark:hover:bg-[#19213D] border-slate-200 dark:border-indigo-300/[0.12] text-slate-700 dark:text-slate-300'
+            }`}
+            title={desktopChatOpen ? 'Hide live chat panel' : 'Show live chat panel'}
           >
-            {theme === 'dark' ? (
-              <Sun className="w-4 h-4 text-amber-400" />
-            ) : (
-              <Moon className="w-4 h-4 text-indigo-600" />
-            )}
-            <span className="hidden xl:inline">{theme === 'dark' ? 'Light' : 'Dark'}</span>
+            <MessageSquare className="w-3.5 h-3.5" />
+            <span>Chat</span>
+            <span className="font-mono tabular-nums text-[11px] opacity-80">{onlineCount}</span>
           </button>
 
           {user ? (
@@ -1197,7 +874,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setSection('profile')}
-                className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#131722] dark:hover:bg-[#1A202E] border border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#12182D] dark:hover:bg-[#19213D] border border-slate-200 dark:border-indigo-300/[0.12] text-xs font-medium text-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0 cursor-pointer"
                 title="Open Profile & Avatar settings"
               >
                 <PlayerAvatar
@@ -1212,13 +889,13 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setPersonalChatOpen((o) => !o)}
-                  className="relative inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-[#131722] dark:hover:bg-[#1A202E] border border-amber-300 dark:border-amber-500/40 text-xs font-medium text-amber-800 dark:text-amber-300 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="relative inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-violet-50 hover:bg-violet-100 dark:bg-violet-500/15 dark:hover:bg-violet-500/25 border border-violet-400/50 text-xs font-medium text-violet-800 dark:text-violet-300 whitespace-nowrap shrink-0 cursor-pointer"
                   title="Open your Personal Admin Chat Box"
                 >
                   <MessageSquare className="w-3.5 h-3.5" />
-                  <span className="hidden xl:inline">Inbox</span>
+                  <span className="hidden 2xl:inline">Inbox</span>
                   {personalUnreadCount > 0 && (
-                    <span className="min-w-[16px] h-4 px-1 rounded bg-amber-500 text-slate-950 font-mono text-[10px] font-bold flex items-center justify-center">
+                    <span className="min-w-[16px] h-4 px-1 rounded bg-rose-600 text-white font-mono text-[10px] font-bold flex items-center justify-center">
                       {personalUnreadCount > 9 ? '9+' : personalUnreadCount}
                     </span>
                   )}
@@ -1227,17 +904,17 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setSection('wallet')}
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs font-mono tabular-nums whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-gradient-to-r from-emerald-400 via-cyan-400 to-sky-400 hover:brightness-105 text-slate-950 font-bold text-xs font-mono tabular-nums whitespace-nowrap shrink-0 cursor-pointer shadow-sm transition-all"
               >
                 <Wallet className="w-3.5 h-3.5" />
                 <span>{formatUsd(user.totalBalanceUsd)}</span>
                 {(user.rainBalanceUsdt || 0) > 0 && (
-                  <span className="text-[10px] opacity-85 hidden sm:inline">
+                  <span className="text-[10px] opacity-80 hidden sm:inline">
                     +{formatUsd(user.rainBalanceUsdt)} Rain
                   </span>
                 )}
                 {(user.bonusBalanceUsdt || 0) > 0 && (
-                  <span className="text-[10px] opacity-85 hidden sm:inline">
+                  <span className="text-[10px] opacity-80 hidden sm:inline">
                     +{formatUsd(user.bonusBalanceUsdt)} Bonus
                   </span>
                 )}
@@ -1245,7 +922,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => void handleLogout()}
-                className="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#131722] dark:hover:bg-[#1A202E] border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                className="p-2 rounded-lg bg-slate-100 hover:bg-rose-50 dark:bg-[#12182D] dark:hover:bg-rose-500/15 border border-slate-200 dark:border-indigo-300/[0.12] text-slate-600 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer transition-colors"
                 title={`Sign out (${user.username})`}
                 aria-label="Sign out"
               >
@@ -1256,7 +933,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setAuthModalOpen(true)}
-              className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs whitespace-nowrap shrink-0 cursor-pointer"
+              className="px-4 py-2 rounded-lg bg-gradient-to-r from-emerald-400 via-cyan-400 to-sky-400 hover:brightness-105 text-slate-950 font-bold text-xs whitespace-nowrap shrink-0 cursor-pointer shadow-sm transition-all"
             >
               Sign In
             </button>
@@ -1265,7 +942,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setMobileChatOpen(true)}
-            className="lg:hidden p-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#131722] border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200"
+            className="lg:hidden p-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#12182D] border border-slate-200 dark:border-indigo-300/[0.12] text-slate-700 dark:text-slate-200 cursor-pointer"
             aria-label="Open player chatroom"
           >
             <MessageSquare className="w-4 h-4" />
@@ -1295,111 +972,254 @@ export default function App() {
         />
       )}
 
-      <div className="md:hidden flex items-center gap-1 px-4 py-2 bg-white dark:bg-[#131722] border-b border-slate-200 dark:border-slate-800/80 overflow-x-auto">
-        {navItems.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => setSection(item.id)}
-            className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 ${
-              section === item.id
-                ? 'bg-emerald-50 text-emerald-700 dark:bg-[#1A202E] dark:text-emerald-400 font-semibold'
-                : 'text-slate-600 dark:text-slate-400'
-            }`}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
+      {siteSettings.announcementEnabled && siteSettings.announcementText.trim() && (
+        <div
+          className={`px-4 py-2 border-b text-xs flex flex-wrap items-center justify-center gap-3 ${
+            siteSettings.announcementTone === 'amber'
+              ? 'bg-amber-500/15 border-amber-500/35 text-amber-900 dark:text-amber-200'
+              : siteSettings.announcementTone === 'rose'
+                ? 'bg-rose-500/15 border-rose-500/35 text-rose-900 dark:text-rose-200'
+                : siteSettings.announcementTone === 'cyan'
+                  ? 'bg-cyan-500/15 border-cyan-500/35 text-cyan-900 dark:text-cyan-200'
+                  : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-900 dark:text-emerald-200'
+          }`}
+        >
+          <div className="flex items-center gap-2 font-medium">
+            <Megaphone className="w-3.5 h-3.5 shrink-0" />
+            <span>{siteSettings.announcementText}</span>
+          </div>
+          {siteSettings.announcementCtaLabel.trim() &&
+            siteSettings.announcementCtaTarget !== 'none' && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (siteSettings.announcementCtaTarget === 'wallet') setSection('wallet');
+                  else if (siteSettings.announcementCtaTarget === 'rain') setSection('rain');
+                  else if (siteSettings.announcementCtaTarget === 'games') setSection('games');
+                }}
+                className="px-2.5 py-1 rounded bg-slate-900/10 dark:bg-white/10 hover:bg-slate-900/20 dark:hover:bg-white/20 font-bold text-[11px] cursor-pointer transition-colors"
+              >
+                {siteSettings.announcementCtaLabel}
+              </button>
+            )}
+        </div>
+      )}
 
       <div className="flex-1 flex min-w-0">
-        <main className="flex-1 min-w-0 p-3 sm:p-4 lg:p-5 max-w-[1280px] mx-auto w-full">
-          {section === 'games' && (
-            <GamesHub
-              user={user}
-              rates={rainConfig.rates}
-              promoBanners={promoBanners}
-              recentBets={recentBets}
-              onUserUpdate={handleUserUpdate}
-              onBetCompleted={handleBetCompleted}
-              onRequireAuth={() => setAuthModalOpen(true)}
-              onNavigateSection={setSection}
-              onOpenFairness={(bet) => {
-                setInspectBet(bet);
-                setFairnessModalOpen(true);
-              }}
-            />
-          )}
+        <AppSidebar
+          section={section}
+          activeGame={activeGame}
+          collapsed={sidebarCollapsed}
+          mobileOpen={mobileSidebarOpen}
+          user={user}
+          siteSettings={siteSettings}
+          liveWagerRacesCount={liveWagerRacesCount}
+          liveRainWindowOpen={liveRainWindowOpen}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+          onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+          onCloseMobile={() => setMobileSidebarOpen(false)}
+          onSelectSection={setSection}
+          onSelectGame={handleLaunchGame}
+          onOpenFairness={() => {
+            setInspectBet(null);
+            setFairnessModalOpen(true);
+          }}
+          onOpenSupport={() => setPersonalChatOpen(true)}
+          onRequireAuth={() => setAuthModalOpen(true)}
+        />
 
-          {section === 'rain' && (
-            <RainView
-              user={user}
-              rainConfig={rainConfig}
-              currentRainRound={currentRainRound}
-              nextRainAt={nextRainAt}
-              rainHistory={rainHistory}
-              currentWagerRainRound={currentWagerRainRound}
-              nextWagerRainAt={nextWagerRainAt}
-              wagerRainHistory={wagerRainHistory}
-              onUserUpdate={handleUserUpdate}
-              onRoundUpdate={setCurrentRainRound}
-              onWagerRoundUpdate={setCurrentWagerRainRound}
-              onRainJoined={showRainJoinedNotification}
-              onRequireAuth={() => setAuthModalOpen(true)}
-              onGoToWallet={() => setSection('wallet')}
-              onGoToGames={() => setSection('games')}
-            />
-          )}
+        <main className="flex-1 min-w-0 p-3 sm:p-4 lg:p-5 max-w-[1440px] mx-auto w-full flex flex-col justify-between">
+          <div>
+            {siteSettings.maintenanceMode && (
+              <div className="mb-4 rounded-xl border border-amber-500/50 bg-amber-500/10 px-4 py-3 flex items-start gap-3">
+                <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                <div className="text-xs space-y-0.5">
+                  <div className="font-bold text-amber-800 dark:text-amber-300">
+                    Scheduled Platform Maintenance
+                    {user?.isAdmin && ' — Admin Bypass Active'}
+                  </div>
+                  <p className="text-amber-900/90 dark:text-amber-200/90">
+                    {siteSettings.maintenanceMessage ||
+                      'Scheduled maintenance is underway. Wagering and cashier actions may be temporarily paused.'}
+                  </p>
+                </div>
+              </div>
+            )}
 
-          {section === 'wallet' && (
-            <WalletView
-              user={user}
-              depositCurrencies={depositCurrencies}
-              refreshTick={walletRefreshTick}
-              onUserUpdate={handleUserUpdate}
-              onDepositCurrenciesUpdated={setDepositCurrencies}
-              onRequireAuth={() => setAuthModalOpen(true)}
-            />
-          )}
+            {section === 'home' && (
+              <HomeView
+                user={user}
+                siteSettings={siteSettings}
+                promoBanners={promoBanners}
+                chatMessages={chatMessages}
+                pinnedChatMessage={pinnedChatMessage}
+                coinDrops={coinDrops}
+                triviaDrops={triviaDrops}
+                rainConfig={rainConfig}
+                currentRainRound={currentRainRound}
+                nextRainAt={nextRainAt}
+                currentWagerRainRound={currentWagerRainRound}
+                nextWagerRainAt={nextWagerRainAt}
+                wagerRaces={wagerRaces}
+                onNavigateSection={setSection}
+                onLaunchGame={handleLaunchGame}
+                onOpenChat={() => setMobileChatOpen(true)}
+                onRequireAuth={() => setAuthModalOpen(true)}
+              />
+            )}
 
-          {section === 'profile' && (
-            <ProfileView
-              user={user}
-              theme={theme}
-              onThemeChange={handleSetTheme}
-              onUserUpdate={handleUserUpdate}
-              onRequireAuth={() => setAuthModalOpen(true)}
-            />
-          )}
+            {section === 'games' && (
+              <GamesHub
+                user={user}
+                siteSettings={siteSettings}
+                rates={rainConfig.rates}
+                gameHouseEdges={rainConfig.gameHouseEdges}
+                promoBanners={promoBanners}
+                recentBets={recentBets}
+                activeGame={activeGame}
+                onSelectGame={setActiveGame}
+                onUserUpdate={handleUserUpdate}
+                onBetCompleted={handleBetCompleted}
+                onRequireAuth={() => setAuthModalOpen(true)}
+                onNavigateSection={setSection}
+                onOpenFairness={(bet) => {
+                  setInspectBet(bet);
+                  setFairnessModalOpen(true);
+                }}
+              />
+            )}
 
-          {section === 'security' && (
-            <SecurityView
-              user={user}
-              onUserUpdate={handleUserUpdate}
-              onRequireAuth={() => setAuthModalOpen(true)}
-              onOpenFairness={() => {
-                setInspectBet(null);
-                setFairnessModalOpen(true);
-              }}
-            />
-          )}
+            {section === 'rain' && (
+              <RainView
+                user={user}
+                rainConfig={rainConfig}
+                currentRainRound={currentRainRound}
+                nextRainAt={nextRainAt}
+                rainHistory={rainHistory}
+                currentWagerRainRound={currentWagerRainRound}
+                nextWagerRainAt={nextWagerRainAt}
+                wagerRainHistory={wagerRainHistory}
+                wagerRaces={wagerRaces}
+                onUserUpdate={handleUserUpdate}
+                onRoundUpdate={setCurrentRainRound}
+                onWagerRoundUpdate={setCurrentWagerRainRound}
+                onRainJoined={showRainJoinedNotification}
+                onRequireAuth={() => setAuthModalOpen(true)}
+                onGoToWallet={() => setSection('wallet')}
+                onGoToGames={() => setSection('games')}
+              />
+            )}
 
-          {section === 'admin' && user?.isAdmin && (
-            <AdminConsoleView
-              queueRefreshTick={adminQueueTick}
-              latestSupportMessage={latestSupportMessage}
-              focusPersonalChatUserId={focusPersonalChatUserId}
-              onConsumeFocusPersonalChat={() => setFocusPersonalChatUserId(null)}
-              onConfigUpdated={setRainConfig}
-              onPromosUpdated={setPromoBanners}
-              onDepositCurrenciesUpdated={setDepositCurrencies}
-              onDataSynced={handleAdminDataSynced}
-            />
-          )}
+            {section === 'wallet' && (
+              <WalletView
+                user={user}
+                siteSettings={siteSettings}
+                depositCurrencies={depositCurrencies}
+                refreshTick={walletRefreshTick}
+                onUserUpdate={handleUserUpdate}
+                onDepositCurrenciesUpdated={setDepositCurrencies}
+                onRequireAuth={() => setAuthModalOpen(true)}
+              />
+            )}
+
+            {section === 'profile' && (
+              <ProfileView
+                user={user}
+                theme={theme}
+                onThemeChange={handleSetTheme}
+                onUserUpdate={handleUserUpdate}
+                onRequireAuth={() => setAuthModalOpen(true)}
+              />
+            )}
+
+            {section === 'security' && (
+              <SecurityView
+                user={user}
+                onUserUpdate={handleUserUpdate}
+                onRequireAuth={() => setAuthModalOpen(true)}
+                onOpenFairness={() => {
+                  setInspectBet(null);
+                  setFairnessModalOpen(true);
+                }}
+              />
+            )}
+
+            {section === 'admin' && user?.isAdmin && (
+              <AdminConsoleView
+                queueRefreshTick={adminQueueTick}
+                latestSupportMessage={latestSupportMessage}
+                focusPersonalChatUserId={focusPersonalChatUserId}
+                siteSettings={siteSettings}
+                onConsumeFocusPersonalChat={() => setFocusPersonalChatUserId(null)}
+                onConfigUpdated={setRainConfig}
+                onSiteSettingsUpdated={setSiteSettings}
+                onPromosUpdated={setPromoBanners}
+                onDepositCurrenciesUpdated={setDepositCurrencies}
+              />
+            )}
+          </div>
+
+          <footer className="mt-8 pt-4 border-t border-slate-200 dark:border-indigo-300/[0.1] flex flex-wrap items-center justify-between gap-3 text-[11px] text-slate-500 dark:text-slate-400">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-slate-700 dark:text-slate-300">
+                {siteSettings.siteName || 'Valence'}
+              </span>
+              {siteSettings.footerTagline && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{siteSettings.footerTagline}</span>
+                </>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              {siteSettings.supportEmail && (
+                <a
+                  href={`mailto:${siteSettings.supportEmail}`}
+                  className="hover:text-slate-900 dark:hover:text-white transition-colors"
+                >
+                  {siteSettings.supportEmail}
+                </a>
+              )}
+              <a
+                href={
+                  siteSettings.telegramUrl?.startsWith('https://')
+                    ? siteSettings.telegramUrl
+                    : 'https://t.me/Hourdrop'
+                }
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 border border-sky-400/30 text-sky-700 dark:text-sky-300 font-semibold transition-colors"
+              >
+                Live Support <ExternalLink className="w-3 h-3" />
+              </a>
+              {siteSettings.discordUrl?.startsWith('https://') && (
+                <a
+                  href={siteSettings.discordUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
+                >
+                  Discord <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+              {siteSettings.xUrl?.startsWith('https://') && (
+                <a
+                  href={siteSettings.xUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-white transition-colors"
+                >
+                  X <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+            </div>
+          </footer>
         </main>
 
         <ChatSidebar
           user={user}
+          siteSettings={siteSettings}
           onlineCount={onlineCount}
           messages={chatMessages}
           pinnedMessage={pinnedChatMessage}
@@ -1434,12 +1254,14 @@ export default function App() {
           }}
           mobileOpen={mobileChatOpen}
           onCloseMobile={() => setMobileChatOpen(false)}
+          desktopOpen={desktopChatOpen}
+          onToggleDesktop={() => setDesktopChatOpen((v) => !v)}
         />
       </div>
 
       {rainToast && (
-        <div className="fixed bottom-5 left-5 z-50 max-w-sm bg-white dark:bg-[#131722] border border-emerald-500/50 dark:border-emerald-500/60 shadow-2xl rounded-xl p-4 flex items-start gap-3">
-          <div className="p-2 rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 shrink-0">
+        <div className="fixed bottom-5 left-5 z-50 max-w-sm bg-white dark:bg-[#0E1324] border border-cyan-500/50 dark:border-cyan-400/50 shadow-2xl rounded-xl p-4 flex items-start gap-3 animate-fade-up">
+          <div className="p-2 rounded-lg bg-gradient-to-br from-emerald-500/20 to-cyan-500/20 text-cyan-600 dark:text-cyan-400 shrink-0">
             <Bell className="w-4 h-4" />
           </div>
           <div className="flex-1 min-w-0 text-xs">
@@ -1448,7 +1270,7 @@ export default function App() {
             </div>
             <p className="text-slate-600 dark:text-slate-300 mt-0.5 leading-relaxed">
               Entry confirmed! Est. payout{' '}
-              <span className="font-mono text-amber-600 dark:text-amber-400 font-semibold">
+              <span className="font-mono text-emerald-600 dark:text-emerald-400 font-semibold">
                 {formatUsd(rainToast.estimatedUsd)}
               </span>{' '}
               ({rainToast.estimatedCrypto} {rainToast.currency}) will be credited when the timer
@@ -1470,6 +1292,8 @@ export default function App() {
         open={authModalOpen}
         onClose={() => setAuthModalOpen(false)}
         onAuthenticated={handleAuthenticated}
+        registrationsOpen={siteSettings.registrationsOpen}
+        siteName={siteSettings.siteName}
       />
 
       <ProvablyFairModal
@@ -1484,6 +1308,11 @@ export default function App() {
       <PersonalChatBox
         user={user}
         latestSupportMessage={latestSupportMessage}
+        liveSupportUrl={
+          siteSettings.telegramUrl?.startsWith('https://')
+            ? siteSettings.telegramUrl
+            : 'https://t.me/Hourdrop'
+        }
         open={personalChatOpen}
         onOpenChange={setPersonalChatOpen}
         onUnreadChange={setPersonalUnreadCount}

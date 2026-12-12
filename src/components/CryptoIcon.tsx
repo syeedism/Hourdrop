@@ -27,12 +27,12 @@ export function CurrencyBadge({
         : cleanSym === 'ETH'
           ? 'bg-indigo-500/15 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300'
           : cleanSym === 'SOL'
-            ? 'bg-cyan-500/15 dark:bg-cyan-500/20 text-cyan-700 dark:text-cyan-300'
+            ? 'bg-violet-500/15 dark:bg-violet-500/20 text-violet-700 dark:text-violet-300'
             : cleanSym === 'BNB'
-              ? 'bg-yellow-500/15 dark:bg-yellow-500/20 text-yellow-700 dark:text-yellow-300'
+              ? 'bg-amber-500/15 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300'
               : cleanSym === 'TRX'
                 ? 'bg-rose-500/15 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300'
-                : 'bg-sky-500/15 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300';
+                : 'bg-cyan-500/15 dark:bg-cyan-500/20 text-cyan-700 dark:text-cyan-300';
   return (
     <span
       className={`${dim} inline-flex items-center justify-center rounded-full ${palette} font-mono font-bold shrink-0`}
@@ -47,10 +47,10 @@ export function NetworkLabel({ network }: { network: string }) {
   const upper = network.toUpperCase();
   const color =
     upper === 'ERC20'
-      ? 'text-indigo-700 dark:text-indigo-300'
+      ? 'text-indigo-600 dark:text-indigo-400'
       : upper === 'BEP20'
-        ? 'text-amber-700 dark:text-amber-300'
-        : 'text-cyan-700 dark:text-cyan-300';
+        ? 'text-amber-600 dark:text-amber-300'
+        : 'text-emerald-600 dark:text-emerald-400';
   return (
     <span className={`text-[10px] font-mono font-semibold uppercase tracking-wider ${color}`}>
       {network}
@@ -86,17 +86,17 @@ export function CardView({
     return (
       <div
         style={animStyle}
-        className="w-13 h-19 sm:w-16 sm:h-24 rounded-lg border-2 border-amber-400/50 bg-gradient-to-br from-[#16233b] via-[#0f172a] to-[#0a101d] p-1 shadow-lg select-none relative overflow-hidden animate-card-deal"
+        className="w-13 h-19 sm:w-16 sm:h-24 rounded-lg border-2 border-cyan-400/50 bg-gradient-to-br from-[#131B36] via-[#0E1324] to-[#090D1A] p-1 shadow-lg select-none relative overflow-hidden animate-card-deal"
       >
         <div
-          className="w-full h-full rounded-md border border-amber-400/35 flex items-center justify-center relative overflow-hidden"
+          className="w-full h-full rounded-md border border-indigo-400/40 flex items-center justify-center relative overflow-hidden"
           style={{
             backgroundImage:
-              'repeating-linear-gradient(45deg, rgba(16,185,129,0.12) 0px, rgba(16,185,129,0.12) 4px, transparent 4px, transparent 10px), repeating-linear-gradient(-45deg, rgba(245,158,11,0.10) 0px, rgba(245,158,11,0.10) 4px, transparent 4px, transparent 10px)',
+              'repeating-linear-gradient(45deg, rgba(6,182,212,0.16) 0px, rgba(6,182,212,0.16) 4px, transparent 4px, transparent 10px), repeating-linear-gradient(-45deg, rgba(139,92,246,0.16) 0px, rgba(139,92,246,0.16) 4px, transparent 4px, transparent 10px)',
           }}
         >
-          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#0B0E14]/90 border border-amber-400/60 flex items-center justify-center shadow-inner">
-            <span className="text-amber-300 font-mono text-xs font-extrabold tracking-tight">
+          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#090D1A]/90 border border-cyan-400/65 flex items-center justify-center shadow-inner">
+            <span className="bg-gradient-to-br from-emerald-300 via-cyan-300 to-violet-300 bg-clip-text text-transparent font-mono text-xs font-extrabold tracking-tight">
               V
             </span>
           </div>

@@ -9,6 +9,7 @@ import { BetControls } from './BetControls';
 interface KenoGameProps {
   user: ClientUser | null;
   rates: RainConfig['rates'];
+  houseEdge?: number;
   onUserUpdate: (u: ClientUser) => void;
   onBetCompleted: (b: BetRecord) => void;
   onRequireAuth: () => void;
@@ -56,6 +57,7 @@ const KENO_PAYOUT_TABLES: Record<KenoRisk, Record<number, number[]>> = {
 export function KenoGame({
   user,
   rates,
+  houseEdge = 1,
   onUserUpdate,
   onBetCompleted,
   onRequireAuth,
@@ -216,7 +218,14 @@ export function KenoGame({
     }
   };
 
-  const activeTable = picks.length > 0 ? KENO_PAYOUT_TABLES[risk][picks.length] : [];
+  const edgePct = Math.min(25, Math.max(0.1, Number(houseEdge) || 1));
+  const kenoScale = ((100 - edgePct) / 100) / 0.99;
+  const activeTable =
+    picks.length > 0
+      ? KENO_PAYOUT_TABLES[risk][picks.length].map((m) =>
+          m <= 0 ? 0 : Math.max(0.1, Math.round(m * kenoScale * 100) / 100)
+        )
+      : [];
   const visibleDrawn = lastResult ? lastResult.drawn.slice(0, revealedCount) : [];
   const revealComplete = Boolean(lastResult && revealedCount >= lastResult.drawn.length);
   const currentVisibleHits = lastResult
@@ -226,24 +235,28 @@ export function KenoGame({
   return (
     <div className="flex flex-col gap-3.5">
       {/* Top Game Display Arena */}
-      <div className="rounded-2xl border border-teal-500/30 dark:border-teal-500/25 p-3.5 sm:p-5 flex flex-col justify-between gap-3.5 relative overflow-hidden bg-gradient-to-b from-teal-50 via-slate-50 to-white dark:bg-[radial-gradient(circle_at_50%_15%,rgba(20,184,166,0.16),rgba(15,23,42,0.94)_60%,#0B0E14_100%)] shadow-sm dark:shadow-none">
+      <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] p-3.5 sm:p-5 flex flex-col justify-between gap-3.5 relative overflow-hidden bg-white dark:bg-[#0E1324]">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-16 right-1/4 w-52 h-52 rounded-full bg-teal-400/15 dark:bg-teal-400/10 blur-3xl animate-ambient-float"
+          className="pointer-events-none absolute -top-16 right-1/4 w-60 h-60 rounded-full bg-teal-500/15 blur-3xl animate-ambient-float"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-16 left-1/4 w-52 h-52 rounded-full bg-emerald-500/12 blur-3xl animate-ambient-float"
         />
 
         {/* Header Row */}
         <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg bg-teal-500/15 dark:bg-teal-500/20 border border-teal-500/40 flex items-center justify-center">
-              <Grid3X3 className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-teal-500 to-emerald-500 text-slate-950 flex items-center justify-center shadow-md shadow-teal-500/25">
+              <Grid3X3 className="w-4 h-4" />
             </div>
             <div>
               <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
                 Keno
               </span>
               <span className="ml-2 text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                40 Numbers · Pick 1–10 · 10 Drawn
+                40 Numbers · Pick 1–10 · {(100 - edgePct).toFixed(1)}% RTP
               </span>
             </div>
           </div>
@@ -253,7 +266,7 @@ export function KenoGame({
               Selected: <strong>{picks.length}/10</strong>
             </span>
             {lastResult && (
-              <span className="text-emerald-700 dark:text-emerald-300 font-bold">
+              <span className="text-emerald-600 dark:text-emerald-400 font-bold">
                 Hits: {currentVisibleHits}/{lastResult.picks.length}
               </span>
             )}
@@ -269,16 +282,16 @@ export function KenoGame({
             const isHit = isPicked && isDrawn;
 
             let tileCls =
-              'bg-white dark:bg-[#182032] border-slate-300 dark:border-slate-700/80 text-slate-800 dark:text-slate-200 hover:border-teal-500 dark:hover:border-teal-400 shadow-[0_2px_0_0_#cbd5e1] dark:shadow-[0_2px_0_0_#090d16]';
+              'bg-slate-50 dark:bg-[#090D1A] border-slate-300 dark:border-white/[0.1] text-slate-800 dark:text-slate-200 hover:border-teal-500 dark:hover:border-teal-400';
             if (isHit) {
               tileCls =
-                'bg-gradient-to-br from-emerald-500/30 to-teal-500/20 border-emerald-500 dark:border-emerald-400 text-emerald-900 dark:text-emerald-100 shadow-[0_0_16px_-4px_rgba(16,185,129,0.65)] scale-[1.03]';
+                'bg-gradient-to-br from-emerald-400/30 to-teal-400/20 border-emerald-400 text-emerald-900 dark:text-emerald-200 shadow-[0_0_18px_-4px_rgba(16,185,129,0.65)] scale-[1.03] animate-tile-flip';
             } else if (isDrawn) {
               tileCls =
-                'bg-amber-500/15 dark:bg-amber-500/20 border-amber-500/60 dark:border-amber-400/60 text-amber-800 dark:text-amber-200';
+                'bg-rose-500/15 border-rose-500/55 text-rose-700 dark:text-rose-300 animate-tile-flip';
             } else if (isPicked) {
               tileCls =
-                'bg-gradient-to-br from-teal-500/20 to-cyan-500/15 border-teal-500 dark:border-teal-400 text-teal-900 dark:text-teal-100 shadow-sm';
+                'bg-gradient-to-br from-teal-500 to-cyan-600 text-white border-teal-400 shadow-sm';
             }
 
             return (
@@ -293,13 +306,13 @@ export function KenoGame({
                 <span>{num}</span>
                 {isHit && (
                   <Sparkles
-                    className="w-3 h-3 text-emerald-600 dark:text-emerald-300 absolute top-1 right-1 animate-game-pop"
+                    className="w-3 h-3 text-emerald-500 dark:text-emerald-300 absolute top-1 right-1 animate-game-pop"
                     aria-hidden="true"
                   />
                 )}
                 {!isHit && isPicked && (
                   <Check
-                    className="w-2.5 h-2.5 text-teal-700 dark:text-teal-300 absolute top-1 right-1"
+                    className="w-2.5 h-2.5 text-white/90 absolute top-1 right-1"
                     aria-hidden="true"
                   />
                 )}
@@ -320,9 +333,9 @@ export function KenoGame({
                     className={`rounded-lg border px-1.5 py-1 text-center font-mono tabular-nums transition-all ${
                       isMatchedTier
                         ? mult > 0
-                          ? 'bg-emerald-500/20 border-emerald-500 dark:border-emerald-400 text-emerald-800 dark:text-emerald-200 font-bold'
-                          : 'bg-rose-500/15 border-rose-500/60 text-rose-800 dark:text-rose-200 font-bold'
-                        : 'bg-white/80 dark:bg-[#0B0E14]/80 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                          ? 'bg-emerald-500/20 border-emerald-400 text-emerald-700 dark:text-emerald-200 font-bold animate-game-pop'
+                          : 'bg-rose-500/15 border-rose-500/60 text-rose-700 dark:text-rose-200 font-bold'
+                        : 'bg-slate-50 dark:bg-[#090D1A] border-slate-200 dark:border-white/[0.08] text-slate-700 dark:text-slate-300'
                     }`}
                   >
                     <div className="text-[10px] font-bold">
@@ -342,22 +355,30 @@ export function KenoGame({
           )}
 
           {/* Result Status Line */}
-          <div className="min-h-[28px] flex items-center justify-center">
+          <div className="min-h-[30px] flex items-center justify-center relative">
             {revealComplete && lastResult ? (
-              <div
-                className={`px-3.5 py-1 rounded-xl border text-xs font-mono tabular-nums font-semibold animate-game-pop ${
-                  lastResult.won
-                    ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-800 dark:text-emerald-200'
-                    : 'bg-rose-500/15 border-rose-500/50 text-rose-800 dark:text-rose-200'
-                }`}
-              >
-                {lastResult.won
-                  ? `Matched ${lastResult.hits.length}/${lastResult.picks.length} · Won ${formatCryptoAmount(lastResult.payout, 'USDT')} USDT (${lastResult.multiplier.toFixed(2)}x)`
-                  : `Matched ${lastResult.hits.length}/${lastResult.picks.length} · 0.00x`}
+              <div className="relative inline-flex items-center justify-center">
+                {lastResult.won && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-0 -m-1 rounded-xl border border-emerald-400/60 animate-win-burst pointer-events-none"
+                  />
+                )}
+                <div
+                  className={`px-3.5 py-1 rounded-xl border text-xs font-mono tabular-nums font-semibold animate-game-pop ${
+                    lastResult.won
+                      ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-800 dark:text-emerald-200'
+                      : 'bg-rose-500/15 border-rose-500/50 text-rose-700 dark:text-rose-200'
+                  }`}
+                >
+                  {lastResult.won
+                    ? `Matched ${lastResult.hits.length}/${lastResult.picks.length} · Won ${formatCryptoAmount(lastResult.payout, 'USDT')} USDT (${lastResult.multiplier.toFixed(2)}x)`
+                    : `Matched ${lastResult.hits.length}/${lastResult.picks.length} · 0.00x`}
+                </div>
               </div>
             ) : (
               <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                Amber tiles = house draw · Emerald tiles = matched hits
+                Rose tiles = house draw · Emerald tiles = matched hits
               </span>
             )}
           </div>
@@ -365,7 +386,7 @@ export function KenoGame({
       </div>
 
       {/* Bottom Game Control Panel */}
-      <div className="bg-white dark:bg-gradient-to-b dark:from-[#151c2b] dark:to-[#101522] border border-teal-500/30 dark:border-teal-500/25 rounded-2xl p-3.5 sm:p-4 shadow-sm dark:shadow-xl">
+      <div className="bg-white dark:bg-[#0E1324] border border-slate-200 dark:border-white/[0.08] rounded-2xl p-3.5 sm:p-4">
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_220px] gap-3.5 items-end">
           <BetControls
             user={user}
@@ -383,7 +404,7 @@ export function KenoGame({
               <span className="block text-[11px] text-slate-700 dark:text-slate-300 mb-1">
                 Risk Level
               </span>
-              <div className="grid grid-cols-3 gap-1 bg-slate-100 dark:bg-[#0B0E14] p-1 rounded-xl border border-slate-200 dark:border-slate-800">
+              <div className="grid grid-cols-3 gap-1 bg-slate-100 dark:bg-[#090D1A] p-1 rounded-xl border border-slate-200 dark:border-white/[0.08]">
                 {(['low', 'medium', 'high'] as KenoRisk[]).map((level) => (
                   <button
                     key={level}
@@ -392,8 +413,8 @@ export function KenoGame({
                     onClick={() => setRisk(level)}
                     className={`py-1.5 text-xs font-semibold rounded-lg capitalize transition-colors cursor-pointer ${
                       risk === level
-                        ? 'bg-white dark:bg-teal-500/20 text-teal-700 dark:text-teal-300 border border-teal-500/60 dark:border-teal-400/50 shadow-xs dark:shadow-none'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 border border-transparent'
+                        ? 'bg-gradient-to-r from-teal-500 to-cyan-600 text-white'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                     } disabled:opacity-50`}
                   >
                     {level}
@@ -407,7 +428,7 @@ export function KenoGame({
                 type="button"
                 disabled={loading}
                 onClick={() => handleAutoPick(5)}
-                className="py-1.5 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#0B0E14] dark:hover:bg-[#1A202E] border border-slate-300 dark:border-slate-800 text-xs font-medium text-slate-800 dark:text-slate-200 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                className="py-1.5 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#090D1A] dark:hover:bg-white/[0.06] border border-slate-300 dark:border-white/[0.08] text-xs font-medium text-slate-800 dark:text-slate-200 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
               >
                 <Shuffle className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
                 <span>Auto Pick</span>
@@ -416,7 +437,7 @@ export function KenoGame({
                 type="button"
                 disabled={loading || picks.length === 0}
                 onClick={handleClear}
-                className="py-1.5 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#0B0E14] dark:hover:bg-[#1A202E] border border-slate-300 dark:border-slate-800 text-xs font-medium text-slate-800 dark:text-slate-200 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 whitespace-nowrap"
+                className="py-1.5 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#090D1A] dark:hover:bg-white/[0.06] border border-slate-300 dark:border-white/[0.08] text-xs font-medium text-slate-800 dark:text-slate-200 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 whitespace-nowrap"
               >
                 <Eraser className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
                 <span>Clear Table</span>
@@ -434,7 +455,7 @@ export function KenoGame({
               type="button"
               disabled={loading || picks.length === 0}
               onClick={handlePlay}
-              className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-teal-400 to-emerald-400 hover:brightness-110 text-slate-950 font-bold text-xs sm:text-sm transition-all shadow-lg disabled:opacity-45 cursor-pointer whitespace-nowrap"
+              className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-teal-400 to-emerald-500 hover:from-teal-300 hover:to-emerald-400 text-slate-950 font-bold text-xs sm:text-sm transition-all shadow-lg shadow-emerald-500/20 disabled:opacity-45 cursor-pointer whitespace-nowrap"
             >
               {loading
                 ? 'Drawing...'

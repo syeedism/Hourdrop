@@ -9,6 +9,7 @@ import { BetControls } from './BetControls';
 interface BlackjackGameProps {
   user: ClientUser | null;
   rates: RainConfig['rates'];
+  houseEdge?: number;
   onUserUpdate: (u: ClientUser) => void;
   onBetCompleted: (b: BetRecord) => void;
   onRequireAuth: () => void;
@@ -31,6 +32,7 @@ function calcTotal(hand: PlayingCard[]): number {
 export function BlackjackGame({
   user,
   rates,
+  houseEdge = 0.5,
   onUserUpdate,
   onBetCompleted,
   onRequireAuth,
@@ -173,19 +175,23 @@ export function BlackjackGame({
   const playerWon =
     finishedState?.outcome === 'win' || finishedState?.outcome === 'blackjack';
   const isPush = finishedState?.outcome === 'push';
+  const bjEdge = Math.min(25, Math.max(0.1, Number(houseEdge) || 0.5));
+  const bjScale = ((100 - bjEdge) / 100) / 0.995;
+  const bjWinMult = Math.max(1.1, Math.floor((1 + bjScale) * 100) / 100);
+  const bjNaturalMult = Math.max(1.2, Math.floor((1 + 1.5 * bjScale) * 100) / 100);
 
   return (
     <div className="flex flex-col gap-3.5">
       {/* Top Compact Viewport-Fit Felt Casino Table Arena */}
       <div
         className={`relative overflow-hidden rounded-2xl border-2 ${
-          playerWon ? 'border-emerald-400/70' : 'border-amber-500/40'
-        } ring-2 ring-slate-200 dark:ring-[#1b120c] bg-[radial-gradient(ellipse_at_center,#13613d_0%,#0b3e26_58%,#062315_100%)] p-3.5 sm:p-5 flex flex-col justify-between min-h-[340px] shadow-xl dark:shadow-2xl ${
+          playerWon ? 'border-emerald-400/80 shadow-[0_0_32px_-8px_rgba(16,185,129,0.45)]' : 'border-violet-500/40'
+        } bg-[radial-gradient(ellipse_at_center,#102a2e_0%,#0c1729_58%,#070914_100%)] p-3.5 sm:p-5 flex flex-col justify-between min-h-[340px] ${
           finishedState && !playerWon && !isPush ? 'animate-board-shake' : ''
         }`}
       >
         <div className="pointer-events-none absolute inset-0 overflow-hidden">
-          <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[480px] h-[200px] rounded-full bg-emerald-400/12 blur-3xl animate-ambient-float" />
+          <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[480px] h-[200px] rounded-full bg-violet-500/15 blur-3xl animate-ambient-float" />
           <svg
             viewBox="0 0 800 200"
             className="w-full max-w-[600px] mx-auto opacity-30 mt-5"
@@ -195,12 +201,12 @@ export function BlackjackGame({
               id="bj-arc"
               d="M 70 35 A 350 180 0 0 0 730 35"
               fill="none"
-              stroke="#fbbf24"
+              stroke="#34d399"
               strokeWidth="1.5"
               strokeDasharray="5 5"
             />
             <text
-              fill="#fde68a"
+              fill="#a7f3d0"
               fontSize="12"
               fontWeight="700"
               letterSpacing="4"
@@ -214,14 +220,16 @@ export function BlackjackGame({
         </div>
 
         {/* Table Header */}
-        <div className="relative z-10 flex items-center justify-between border-b border-amber-400/20 pb-2 mb-2.5">
+        <div className="relative z-10 flex items-center justify-between border-b border-white/[0.1] pb-2 mb-2.5">
           <div className="flex items-center gap-2">
-            <div className="w-6 h-6 rounded-lg bg-violet-500/25 border border-violet-300/40 flex items-center justify-center">
-              <Spade className="w-3.5 h-3.5 text-amber-200" />
+            <div className="w-6 h-6 rounded-lg bg-gradient-to-br from-violet-500 to-fuchsia-600 flex items-center justify-center shadow-sm">
+              <Spade className="w-3.5 h-3.5 text-white" />
             </div>
             <span className="text-xs sm:text-sm font-bold text-white">Blackjack 21</span>
           </div>
-          <span className="text-[11px] font-mono text-amber-200">3:2 Payout</span>
+          <span className="text-[11px] font-mono text-emerald-300">
+            {(100 - bjEdge).toFixed(1)}% RTP · Win {bjWinMult.toFixed(2)}x · Natural {bjNaturalMult.toFixed(2)}x
+          </span>
         </div>
 
         {/* Dealer Hand Zone */}
@@ -230,7 +238,7 @@ export function BlackjackGame({
             <span className="text-[11px] uppercase tracking-wider font-bold text-amber-100/90">
               Dealer Hand
             </span>
-            <div className="px-2.5 py-0.5 rounded-lg bg-[#051a10]/80 border border-amber-400/35 font-mono tabular-nums text-[11px] font-bold text-amber-200 shadow-inner">
+            <div className="px-2.5 py-0.5 rounded-lg bg-[#090D1A]/85 border border-violet-400/35 font-mono tabular-nums text-[11px] font-bold text-violet-200 shadow-inner">
               {active
                 ? `${active.dealerVisibleCard.value === 11 ? '11' : active.dealerVisibleCard.value} + ?`
                 : finishedState
@@ -239,7 +247,7 @@ export function BlackjackGame({
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-2.5 min-h-[104px] items-center justify-center sm:justify-start bg-[#041a10]/45 border border-emerald-300/15 rounded-xl p-2.5 shadow-inner">
+          <div className="flex flex-wrap gap-2.5 min-h-[104px] items-center justify-center sm:justify-start bg-[#070b18]/55 border border-violet-300/15 rounded-xl p-2.5 shadow-inner">
             {displayedDealerHand.length === 0 ? (
               <>
                 <CardView hidden animDelayMs={0} />
@@ -263,40 +271,48 @@ export function BlackjackGame({
         {/* Center Result / Table Crest */}
         <div className="relative z-10 my-2.5 flex items-center justify-center">
           {finishedState ? (
-            <div
-              className={`flex items-center gap-2 px-4 py-1.5 rounded-xl border text-xs font-bold font-mono tabular-nums shadow-lg backdrop-blur-sm animate-game-pop ${
-                playerWon
-                  ? 'bg-emerald-500/20 border-emerald-300/60 text-emerald-100 shadow-emerald-500/20'
-                  : isPush
-                  ? 'bg-amber-500/20 border-amber-300/60 text-amber-100 shadow-amber-500/20'
-                  : 'bg-rose-500/20 border-rose-400/60 text-rose-100 shadow-rose-500/20'
-              }`}
-            >
-              {playerWon ? (
-                <Sparkles className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-              ) : (
-                <ShieldCheck className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <div className="relative">
+              {playerWon && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -inset-2 rounded-2xl border border-emerald-400/65 animate-win-burst"
+                />
               )}
-              <span>
-                {finishedState.outcome === 'blackjack' &&
-                  `Natural Blackjack 3:2 · Won ${formatCryptoAmount(finishedState.payout, 'USDT')} USDT`}
-                {finishedState.outcome === 'win' &&
-                  `You Won · ${formatCryptoAmount(finishedState.payout, 'USDT')} USDT`}
-                {finishedState.outcome === 'push' &&
-                  `Push · Returned ${formatCryptoAmount(finishedState.payout, 'USDT')} USDT`}
-                {(finishedState.outcome === 'lose' ||
-                  finishedState.outcome === 'bust' ||
-                  finishedState.outcome === 'dealer_blackjack') &&
-                  `Dealer Wins (${finishedState.outcome.replace('_', ' ')})`}
-              </span>
+              <div
+                className={`relative flex items-center gap-2 px-4 py-1.5 rounded-xl border text-xs font-bold font-mono tabular-nums shadow-lg backdrop-blur-sm animate-game-pop ${
+                  playerWon
+                    ? 'bg-emerald-500/20 border-emerald-300/60 text-emerald-100 shadow-emerald-500/20'
+                    : isPush
+                    ? 'bg-amber-500/20 border-amber-300/60 text-amber-100 shadow-amber-500/20'
+                    : 'bg-rose-500/20 border-rose-400/60 text-rose-100 shadow-rose-500/20'
+                }`}
+              >
+                {playerWon ? (
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                ) : (
+                  <ShieldCheck className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                )}
+                <span>
+                  {finishedState.outcome === 'blackjack' &&
+                    `Natural Blackjack 3:2 · Won ${formatCryptoAmount(finishedState.payout, 'USDT')} USDT`}
+                  {finishedState.outcome === 'win' &&
+                    `You Won · ${formatCryptoAmount(finishedState.payout, 'USDT')} USDT`}
+                  {finishedState.outcome === 'push' &&
+                    `Push · Returned ${formatCryptoAmount(finishedState.payout, 'USDT')} USDT`}
+                  {(finishedState.outcome === 'lose' ||
+                    finishedState.outcome === 'bust' ||
+                    finishedState.outcome === 'dealer_blackjack') &&
+                    `Dealer Wins (${finishedState.outcome.replace('_', ' ')})`}
+                </span>
+              </div>
             </div>
           ) : (
             <div className="flex items-center gap-3 w-full">
-              <div className="h-px flex-1 bg-gradient-to-r from-transparent via-amber-400/35 to-amber-400/35" />
-              <span className="text-[10px] font-mono uppercase tracking-[0.2em] text-amber-200/75">
+              <div className="h-px flex-1 bg-gradient-to-r from-transparent via-emerald-400/35 to-violet-400/35" />
+              <span className="text-[10px] font-mono uppercase tracking-[0.2em] text-emerald-200/80">
                 {active ? 'Your Turn' : 'Place Bet to Deal'}
               </span>
-              <div className="h-px flex-1 bg-gradient-to-l from-transparent via-amber-400/35 to-amber-400/35" />
+              <div className="h-px flex-1 bg-gradient-to-l from-transparent via-emerald-400/35 to-violet-400/35" />
             </div>
           )}
         </div>
@@ -312,8 +328,8 @@ export function BlackjackGame({
                 playerScore !== null && playerScore > 21
                   ? 'bg-rose-950/80 border-rose-400/50 text-rose-200'
                   : playerScore === 21
-                  ? 'bg-amber-950/80 border-amber-300/60 text-amber-200'
-                  : 'bg-[#051a10]/80 border-emerald-400/40 text-emerald-200'
+                  ? 'bg-emerald-950/80 border-emerald-300/60 text-emerald-200'
+                  : 'bg-[#090D1A]/85 border-emerald-400/40 text-emerald-200'
               }`}
             >
               {playerScore !== null ? `Total: ${playerScore}` : 'Waiting'}
@@ -324,7 +340,7 @@ export function BlackjackGame({
             className={`flex flex-wrap gap-2.5 min-h-[104px] items-center justify-center sm:justify-start rounded-xl p-2.5 border transition-colors shadow-inner ${
               playerWon
                 ? 'bg-emerald-500/15 border-emerald-300/55'
-                : 'bg-[#041a10]/45 border-emerald-300/20'
+                : 'bg-[#070b18]/55 border-emerald-300/20'
             }`}
           >
             {displayedPlayerHand.length === 0 ? (
@@ -346,10 +362,10 @@ export function BlackjackGame({
       </div>
 
       {/* Bottom Game Control Panel */}
-      <div className="bg-white dark:bg-gradient-to-b dark:from-[#161c2d] dark:to-[#111622] border border-violet-500/30 dark:border-violet-500/25 rounded-2xl p-3.5 sm:p-4 shadow-sm dark:shadow-xl space-y-3">
+      <div className="bg-white dark:bg-[#0E1324] border border-slate-200 dark:border-indigo-300/[0.12] rounded-2xl p-3.5 sm:p-4 space-y-3">
         {active && (
-          <div className="bg-violet-500/10 border border-violet-500/35 dark:border-violet-400/35 rounded-xl px-3.5 py-2 flex items-center justify-between text-xs animate-game-pop">
-            <span className="text-violet-700 dark:text-violet-200 font-medium">Active Stake</span>
+          <div className="bg-violet-500/10 border border-violet-500/35 rounded-xl px-3.5 py-2 flex items-center justify-between text-xs animate-game-pop">
+            <span className="text-violet-600 dark:text-violet-300 font-medium">Active Stake</span>
             <span className="font-mono tabular-nums text-slate-900 dark:text-white font-bold">
               {formatCryptoAmount(active.betAmount, 'USDT')} USDT
             </span>
@@ -368,22 +384,22 @@ export function BlackjackGame({
             layout="horizontal"
           />
 
-          <div className="bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 rounded-xl p-2.5 grid grid-cols-3 gap-2 text-[10px] sm:text-[11px] text-center">
+          <div className="bg-slate-50 dark:bg-[#090D1A] border border-slate-200 dark:border-indigo-300/[0.1] rounded-xl p-2.5 grid grid-cols-3 gap-2 text-[10px] sm:text-[11px] text-center">
             <div>
               <span className="block text-slate-500 dark:text-slate-400">Blackjack</span>
-              <span className="font-mono tabular-nums text-amber-700 dark:text-amber-300 font-semibold">
+              <span className="font-mono tabular-nums text-emerald-600 dark:text-emerald-400 font-semibold">
                 3:2 (2.50x)
               </span>
             </div>
             <div>
               <span className="block text-slate-500 dark:text-slate-400">Dealer</span>
-              <span className="font-mono text-emerald-700 dark:text-emerald-300 font-semibold">
+              <span className="font-mono text-violet-600 dark:text-violet-400 font-semibold">
                 Stands 17
               </span>
             </div>
             <div>
               <span className="block text-slate-500 dark:text-slate-400">Double</span>
-              <span className="font-mono text-violet-700 dark:text-violet-300 font-semibold">
+              <span className="font-mono text-amber-600 dark:text-amber-400 font-semibold">
                 Any 2 Cards
               </span>
             </div>
@@ -402,7 +418,7 @@ export function BlackjackGame({
                     type="button"
                     disabled={loading}
                     onClick={() => handleAction('hit')}
-                    className="py-2.5 px-3 rounded-xl bg-gradient-to-r from-emerald-400 to-teal-500 hover:brightness-110 text-slate-950 font-bold text-xs sm:text-sm shadow-lg shadow-emerald-500/20 transition-all cursor-pointer disabled:opacity-50"
+                    className="py-2.5 px-3 rounded-xl bg-gradient-to-r from-cyan-400 to-sky-400 hover:brightness-105 text-slate-950 font-bold text-xs sm:text-sm transition-all cursor-pointer disabled:opacity-50"
                   >
                     Hit
                   </button>
@@ -410,7 +426,7 @@ export function BlackjackGame({
                     type="button"
                     disabled={loading}
                     onClick={() => handleAction('stand')}
-                    className="py-2.5 px-3 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 hover:brightness-110 text-slate-950 font-bold text-xs sm:text-sm shadow-lg shadow-amber-500/20 transition-all cursor-pointer disabled:opacity-50"
+                    className="py-2.5 px-3 rounded-xl bg-gradient-to-r from-emerald-400 to-teal-400 hover:brightness-105 text-slate-950 font-bold text-xs sm:text-sm transition-all cursor-pointer disabled:opacity-50"
                   >
                     Stand
                   </button>
@@ -419,7 +435,7 @@ export function BlackjackGame({
                   type="button"
                   disabled={loading || !canDouble}
                   onClick={() => handleAction('double')}
-                  className="w-full py-1.5 px-3 rounded-xl bg-violet-600/15 hover:bg-violet-600/25 dark:bg-gradient-to-r dark:from-violet-600/30 dark:to-indigo-600/30 border border-violet-500/45 dark:border-violet-400/45 text-violet-800 dark:text-violet-100 font-semibold text-xs transition-all disabled:opacity-40 cursor-pointer"
+                  className="w-full py-1.5 px-3 rounded-xl bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/45 text-violet-700 dark:text-violet-200 font-semibold text-xs transition-colors disabled:opacity-40 cursor-pointer"
                 >
                   Double Down (2x Stake)
                 </button>
@@ -429,7 +445,7 @@ export function BlackjackGame({
                 type="button"
                 disabled={loading}
                 onClick={handleDeal}
-                className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-400 via-teal-400 to-cyan-400 hover:brightness-110 text-slate-950 font-bold text-xs sm:text-sm shadow-lg shadow-emerald-500/25 transition-all disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-violet-500 to-fuchsia-600 hover:brightness-110 text-white font-bold text-xs sm:text-sm transition-all disabled:opacity-50 cursor-pointer whitespace-nowrap shadow-md shadow-violet-500/20"
               >
                 {user ? 'Deal Blackjack' : 'Sign In to Deal'}
               </button>

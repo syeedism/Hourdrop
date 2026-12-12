@@ -4,7 +4,13 @@ import {
   notifyUserTransactionEvent,
   notifyUserWalletUpdated,
 } from './rainEngine.ts';
-import { roundCrypto, saveNow, store } from './store.ts';
+import {
+  insertAdminLogDb,
+  upsertTransactionDb,
+  upsertUserDb,
+} from '../src/db/repository.ts';
+import { sendDepositApprovedEmail } from './emailService.ts';
+import { isDbLoaded, roundCrypto, saveNow, store } from './store.ts';
 import type { TransactionRecord } from './types.ts';
 
 const TRANSFER_TOPIC =
@@ -593,7 +599,7 @@ export function approveDepositTransaction(
     ? `USDT${netLabel} deposit auto-verified on-chain: ${creditUsdt.toFixed(2)} USDT · No deposit wager required${cleanTxHash ? ` · TX ${cleanTxHash.slice(0, 14)}...` : ''}`
     : `USDT${netLabel} deposit approved: ${creditUsdt.toFixed(2)} USDT · No deposit wager required${cleanNote ? ` · ${cleanNote}` : ''}`;
 
-  store.adminLogs.unshift({
+  const adminLog = {
     id: `adm_${crypto.randomUUID().slice(0, 12)}`,
     adminEmail: options.reviewedBy,
     action: options.isAutoOnchain ? 'ONCHAIN_AUTO_APPROVE_DEPOSIT' : 'APPROVE_DEPOSIT',
@@ -601,10 +607,16 @@ export function approveDepositTransaction(
     targetUsername: target.username,
     reason: `${absAmount} USDT${netLabel}${cleanNote ? ` — ${cleanNote}` : ''}`,
     createdAt: Date.now(),
-  });
+  };
+  store.adminLogs.unshift(adminLog);
   if (store.adminLogs.length > 200) store.adminLogs.length = 200;
 
   saveNow();
+  if (isDbLoaded()) {
+    void upsertUserDb(target).catch((err) => console.error('[DB] onchain user failed:', err));
+    void upsertTransactionDb(tx).catch((err) => console.error('[DB] onchain tx failed:', err));
+    void insertAdminLogDb(adminLog).catch((err) => console.error('[DB] onchain log failed:', err));
+  }
   notifyUserWalletUpdated(target.id);
   notifyAdminWalletQueueChanged();
   notifyUserTransactionEvent(target.id, {
@@ -622,6 +634,7 @@ export function approveDepositTransaction(
       : `Deposit approved! +${absAmount.toFixed(2)} USDT (${tx.network || 'USDT'}) credited to your Main Balance.`,
     createdAt: Date.now(),
   });
+  void sendDepositApprovedEmail(target, tx, Boolean(options.isAutoOnchain));
 
   return true;
 }
@@ -834,6 +847,7 @@ export async function scanAllPendingDepositsOnchain(): Promise<OnchainScanSummar
 export function startOnchainDepositWatcher(): void {
   if (watcherTimer) return;
   watcherTimer = setInterval(() => {
+    if (!isDbLoaded()) return;
     const hasPending = store.transactions.some(
       (t) => t.type === 'deposit' && t.status === 'pending'
     );

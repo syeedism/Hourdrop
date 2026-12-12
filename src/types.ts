@@ -8,7 +8,12 @@ export type GameType =
   | 'blackjack'
   | 'baccarat'
   | 'limbo'
-  | 'keno';
+  | 'keno'
+  | 'crash'
+  | 'slide'
+  | 'color_game';
+export type ColorGameChoice = 'red' | 'green' | 'violet';
+export type GameHouseEdges = Partial<Record<GameType, number>>;
 export type KenoRisk = 'low' | 'medium' | 'high';
 export type TowerDifficulty = 'easy' | 'medium' | 'hard';
 export type KycStatus = 'unverified' | 'verified' | 'rejected';
@@ -45,6 +50,8 @@ export interface ClientUser {
   isAdmin: boolean;
   suspended: boolean;
   suspensionReason?: string;
+  theme?: 'dark' | 'light';
+  emailPromosEnabled?: boolean;
   balances: WalletBalances;
   rainBalanceUsdt: number;
   bonusBalanceUsdt: number;
@@ -184,6 +191,73 @@ export interface WagerRaceRecord {
 
 export type RainType = 'balance' | 'wager';
 
+export type AnnouncementTone = 'emerald' | 'cyan' | 'amber' | 'rose';
+export type AnnouncementCtaTarget = 'none' | 'wallet' | 'rain' | 'games';
+
+export interface SiteSettings {
+  siteName: string;
+  heroHeadline: string;
+  heroSubtitle: string;
+  heroCtaLabel: string;
+  footerTagline: string;
+  announcementEnabled: boolean;
+  announcementText: string;
+  announcementTone: AnnouncementTone;
+  announcementCtaLabel: string;
+  announcementCtaTarget: AnnouncementCtaTarget;
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+  registrationsOpen: boolean;
+  chatEnabled: boolean;
+  botsEnabled: boolean;
+  cashCodesEnabled: boolean;
+  depositsEnabled: boolean;
+  withdrawalsEnabled: boolean;
+  minWithdrawalUsd: number;
+  maxWithdrawalUsd: number;
+  requireKycForWithdrawal: boolean;
+  disabledGames: GameType[];
+  minBetUsdt: number;
+  maxBetUsdt: number;
+  maxPayoutUsdt: number;
+  welcomeBonusEnabled: boolean;
+  welcomeBonusUsdt: number;
+  welcomeBonusWallet: 'bonus' | 'main';
+  welcomeBonusWagerMult: number;
+  supportEmail: string;
+  telegramUrl: string;
+  discordUrl: string;
+  xUrl: string;
+  emailDepositAlertsEnabled?: boolean;
+  emailWithdrawAlertsEnabled?: boolean;
+  emailPromotionsEnabled?: boolean;
+  emailAutoPromoOnBanner?: boolean;
+}
+
+export type EmailLogCategory =
+  | 'deposit_requested'
+  | 'deposit_approved'
+  | 'deposit_rejected'
+  | 'withdraw_requested'
+  | 'withdraw_approved'
+  | 'withdraw_rejected'
+  | 'promotion'
+  | 'test';
+
+export type EmailLogStatus = 'sent' | 'queued_no_provider' | 'failed' | 'skipped_opt_out';
+
+export interface EmailLogRecord {
+  id: string;
+  userId?: string;
+  recipientEmail: string;
+  category: EmailLogCategory;
+  subject: string;
+  status: EmailLogStatus;
+  provider: 'smtp' | 'resend' | 'none';
+  errorMessage?: string;
+  createdAt: number;
+}
+
 export interface RainConfig {
   rewardPercent: number;
   minBalanceUsd: number;
@@ -199,6 +273,8 @@ export interface RainConfig {
   wagerRainLookbackDays: number;
   wagerRainIntervalMinutes: number;
   wagerRainJoinWindowMinutes: number;
+  gameHouseEdges?: GameHouseEdges;
+  siteSettings?: SiteSettings;
   rates: {
     USDT: number;
   };
@@ -489,6 +565,7 @@ export interface AdminUserRow {
     rejectionReason?: string;
   };
   twoFactorEnabled: boolean;
+  emailPromosEnabled?: boolean;
   createdAt: number;
   lastActiveAt: number;
 }

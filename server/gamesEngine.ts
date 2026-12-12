@@ -8,20 +8,70 @@ import {
 } from './cryptoUtils.ts';
 import {
   currencyToUsd,
+  DEFAULT_GAME_HOUSE_EDGES,
+  isDbLoaded,
   recordTransaction,
   roundCrypto,
   saveNow,
   store,
 } from './store.ts';
+import {
+  revealBetsServerSeedDb,
+  upsertBetDb,
+  upsertTransactionDb,
+  upsertUserDb,
+} from '../src/db/repository.ts';
+import { applyWagerProgression } from './rainEngine.ts';
 import type {
   BetRecord,
+  ColorGameChoice,
   Currency,
+  GameType,
   KenoRisk,
   PlayingCard,
   TowerDifficulty,
   UserRecord,
   WalletType,
 } from './types.ts';
+
+export function getGameHouseEdgePercent(game: GameType): number {
+  const configured = store.rainConfig.gameHouseEdges?.[game];
+  const fallback = DEFAULT_GAME_HOUSE_EDGES[game] ?? 1;
+  const val = typeof configured === 'number' && Number.isFinite(configured) ? configured : fallback;
+  return Math.min(25, Math.max(0.1, Math.round(val * 100) / 100));
+}
+
+export function getGameRtp(game: GameType): number {
+  return (100 - getGameHouseEdgePercent(game)) / 100;
+}
+
+async function recordGameTx(
+  user: UserRecord,
+  type: 'bet' | 'payout',
+  currency: Currency,
+  amount: number,
+  details: string,
+  walletType: WalletType
+) {
+  const tx = recordTransaction(user.id, type, currency, amount, details, {
+    walletType,
+    status: 'approved',
+  });
+  if (isDbLoaded()) {
+    await upsertTransactionDb(tx);
+  }
+  return tx;
+}
+
+async function saveAndSyncPlayer(user: UserRecord, bet?: BetRecord) {
+  saveNow();
+  if (isDbLoaded()) {
+    await upsertUserDb(user);
+    if (bet) {
+      await upsertBetDb(bet);
+    }
+  }
+}
 
 function createDeck(): PlayingCard[] {
   const suits: PlayingCard['suit'][] = ['S', 'H', 'D', 'C'];
@@ -72,13 +122,24 @@ export function validateBetParams(
   user: UserRecord,
   currency: Currency,
   betAmount: number,
-  walletType: WalletType = 'main'
+  walletType: WalletType = 'main',
+  game?: GameType
 ): string | null {
   if (user.suspended) return 'Account is suspended.';
+  const settings = store.rainConfig.siteSettings;
+  if (settings?.maintenanceMode && !user.isAdmin) {
+    return settings.maintenanceMessage || 'Platform maintenance is in progress.';
+  }
+  if (game && settings?.disabledGames?.includes(game)) {
+    return `${game.replace('_', ' ').toUpperCase()} is currently paused by Admin.`;
+  }
   if (currency !== 'USDT') return 'Only USDT is supported.';
   if (!Number.isFinite(betAmount) || betAmount <= 0) return 'Bet amount must be positive.';
   const usd = currencyToUsd(currency, betAmount);
-  if (usd < 0.01) return 'Minimum bet is $0.01 USDT.';
+  const minBet = settings?.minBetUsdt ?? 0.01;
+  const maxBet = settings?.maxBetUsdt ?? 10_000;
+  if (usd + 1e-12 < minBet) return `Minimum bet is $${minBet.toFixed(2)} USDT.`;
+  if (usd - 1e-12 > maxBet) return `Maximum bet is $${maxBet.toFixed(2)} USDT.`;
   const available = getWalletBalance(user, walletType);
   if (available + 1e-12 < betAmount) {
     if (walletType === 'bonus') return 'Insufficient Bonus Wallet balance.';
@@ -86,6 +147,11 @@ export function validateBetParams(
     return 'Insufficient Main Wallet USDT balance.';
   }
   return null;
+}
+
+function capGamePayout(currency: Currency, payout: number): number {
+  const maxPayout = store.rainConfig.siteSettings?.maxPayoutUsdt ?? 250_000;
+  return roundCrypto(currency, Math.min(maxPayout, Math.max(0, payout)));
 }
 
 function clearDustWagerIfDepleted(user: UserRecord, walletType: WalletType): void {
@@ -164,6 +230,7 @@ function finalizeBetRecord(params: {
     if (params.user.wagerLedger.length > 5000) {
       params.user.wagerLedger = params.user.wagerLedger.filter((e) => e.at >= cutoff);
     }
+    applyWagerProgression(params.user, betUsd, betOdd, now);
   }
   if (params.walletType === 'bonus' || params.walletType === 'rain') {
     clearDustWagerIfDepleted(params.user, params.walletType);
@@ -204,17 +271,17 @@ function finalizeBetRecord(params: {
 // =======================
 // 1. MINES (5x5, 1-24 mines)
 // =======================
-function calcMinesMultiplier(minesCount: number, safeRevealed: number): number {
+function calcMinesMultiplier(minesCount: number, safeRevealed: number, rtp = getGameRtp('mines')): number {
   if (safeRevealed <= 0) return 1;
   let prob = 1;
   for (let i = 0; i < safeRevealed; i++) {
     prob *= (25 - minesCount - i) / (25 - i);
   }
-  const raw = 0.99 / prob;
+  const raw = rtp / prob;
   return Math.max(1.01, Math.floor(raw * 10000) / 10000);
 }
 
-export function startMines(
+export async function startMines(
   user: UserRecord,
   currency: Currency,
   betAmount: number,
@@ -222,7 +289,7 @@ export function startMines(
   walletType: WalletType = 'main'
 ) {
   if (user.activeMines) throw new Error('Finish your active Mines round first.');
-  const err = validateBetParams(user, currency, betAmount, walletType);
+  const err = validateBetParams(user, currency, betAmount, walletType, 'mines');
   if (err) throw new Error(err);
   if (!Number.isInteger(minesCount) || minesCount < 1 || minesCount > 24) {
     throw new Error('Mines count must be between 1 and 24.');
@@ -236,13 +303,13 @@ export function startMines(
   const minePositions = shuffled.slice(0, minesCount).sort((a, b) => a - b);
 
   addWalletBalance(user, walletType, -betAmount);
-  recordTransaction(
-    user.id,
+  await recordGameTx(
+    user,
     'bet',
     currency,
     -betAmount,
     `Mines stake (${minesCount} mines · ${walletLabel(walletType)})`,
-    { walletType }
+    walletType
   );
 
   user.activeMines = {
@@ -262,11 +329,12 @@ export function startMines(
     createdAt: Date.now(),
   };
 
-  saveNow();
+  await saveAndSyncPlayer(user);
   return user.activeMines;
 }
 
-export function revealMinesTile(user: UserRecord, tileIndex: number) {
+export async function revealMinesTile(user: UserRecord, tileIndex: number) {
+  if (user.suspended) throw new Error('Account is suspended.');
   const session = user.activeMines;
   if (!session) throw new Error('No active Mines game.');
   if (!Number.isInteger(tileIndex) || tileIndex < 0 || tileIndex > 24) {
@@ -303,9 +371,10 @@ export function revealMinesTile(user: UserRecord, tileIndex: number) {
         revealedTiles: revealed,
         hitTile: tileIndex,
         minePositions,
+        houseEdge: getGameHouseEdgePercent('mines'),
       },
     });
-    saveNow();
+    await saveAndSyncPlayer(user, bet);
     return {
       status: 'busted' as const,
       tileIndex,
@@ -320,10 +389,10 @@ export function revealMinesTile(user: UserRecord, tileIndex: number) {
   session.multiplier = calcMinesMultiplier(session.minesCount, session.revealedTiles.length);
 
   if (session.revealedTiles.length === 25 - session.minesCount) {
-    return cashoutMines(user);
+    return await cashoutMines(user);
   }
 
-  saveNow();
+  await saveAndSyncPlayer(user);
   return {
     status: 'active' as const,
     tileIndex,
@@ -333,7 +402,8 @@ export function revealMinesTile(user: UserRecord, tileIndex: number) {
   };
 }
 
-export function cashoutMines(user: UserRecord) {
+export async function cashoutMines(user: UserRecord) {
+  if (user.suspended) throw new Error('Account is suspended.');
   const session = user.activeMines;
   if (!session) throw new Error('No active Mines game.');
   if (session.revealedTiles.length < 1) {
@@ -341,15 +411,15 @@ export function cashoutMines(user: UserRecord) {
   }
 
   const walletType = session.walletType || 'main';
-  const payout = roundCrypto(session.currency, session.betAmount * session.multiplier);
+  const payout = capGamePayout(session.currency, session.betAmount * session.multiplier);
   addWalletBalance(user, walletType, payout);
-  recordTransaction(
-    user.id,
+  await recordGameTx(
+    user,
     'payout',
     session.currency,
     payout,
     `Mines cashout (${session.revealedTiles.length} tiles @ ${session.multiplier.toFixed(2)}x · ${walletLabel(walletType)})`,
-    { walletType }
+    walletType
   );
 
   const minePositions = [...session.minePositions];
@@ -375,10 +445,11 @@ export function cashoutMines(user: UserRecord) {
       minesCount: session.minesCount,
       revealedTiles: revealed,
       minePositions,
+      houseEdge: getGameHouseEdgePercent('mines'),
     },
   });
 
-  saveNow();
+  await saveAndSyncPlayer(user, bet);
   return {
     status: 'cashed_out' as const,
     minePositions,
@@ -392,7 +463,7 @@ export function cashoutMines(user: UserRecord) {
 // =======================
 // 2. DICE (0.00 - 99.99)
 // =======================
-export function playDice(
+export async function playDice(
   user: UserRecord,
   currency: Currency,
   betAmount: number,
@@ -400,7 +471,7 @@ export function playDice(
   target: number,
   walletType: WalletType = 'main'
 ) {
-  const err = validateBetParams(user, currency, betAmount, walletType);
+  const err = validateBetParams(user, currency, betAmount, walletType, 'dice');
   if (err) throw new Error(err);
   if (mode !== 'over' && mode !== 'under') throw new Error('Mode must be over or under.');
   if (!Number.isFinite(target) || target < 2 || target > 98) {
@@ -409,7 +480,9 @@ export function playDice(
 
   const cleanTarget = Math.round(target * 100) / 100;
   const winChance = mode === 'under' ? cleanTarget : Math.round((99.99 - cleanTarget) * 100) / 100;
-  const multiplier = Math.floor((99 / winChance) * 10000) / 10000;
+  const houseEdge = getGameHouseEdgePercent('dice');
+  const rtp = (100 - houseEdge) / 100;
+  const multiplier = Math.max(1.01, Math.floor(((rtp * 100) / winChance) * 10000) / 10000);
 
   const nonce = user.fairness.nonce++;
   const { serverSeed, serverSeedHash, clientSeed } = user.fairness;
@@ -419,25 +492,25 @@ export function playDice(
   const won = mode === 'under' ? roll < cleanTarget : roll > cleanTarget;
 
   addWalletBalance(user, walletType, -betAmount);
-  recordTransaction(
-    user.id,
+  await recordGameTx(
+    user,
     'bet',
     currency,
     -betAmount,
     `Dice ${mode.toUpperCase()} ${cleanTarget.toFixed(2)} (${walletLabel(walletType)})`,
-    { walletType }
+    walletType
   );
 
-  const payout = won ? roundCrypto(currency, betAmount * multiplier) : 0;
+  const payout = won ? capGamePayout(currency, betAmount * multiplier) : 0;
   if (won && payout > 0) {
     addWalletBalance(user, walletType, payout);
-    recordTransaction(
-      user.id,
+    await recordGameTx(
+      user,
       'payout',
       currency,
       payout,
       `Dice win @ ${multiplier.toFixed(2)}x (rolled ${roll.toFixed(2)})`,
-      { walletType }
+      walletType
     );
   }
 
@@ -461,11 +534,12 @@ export function playDice(
       target: cleanTarget,
       roll,
       winChance,
+      houseEdge,
     },
   });
 
-  saveNow();
-  return { roll, won, multiplier: won ? multiplier : 0, payout, winChance, bet };
+  await saveAndSyncPlayer(user, bet);
+  return { roll, won, multiplier: won ? multiplier : 0, payout, winChance, houseEdge, bet };
 }
 
 // =======================
@@ -477,15 +551,15 @@ const TOWER_CONFIG: Record<TowerDifficulty, { bombs: number; safe: number }> = {
   hard: { bombs: 3, safe: 1 },
 };
 
-function calcTowerMultiplier(difficulty: TowerDifficulty, clearedCount: number): number {
+function calcTowerMultiplier(difficulty: TowerDifficulty, clearedCount: number, rtp = getGameRtp('tower')): number {
   if (clearedCount <= 0) return 1;
   const { safe } = TOWER_CONFIG[difficulty];
   const stepRatio = 4 / safe;
-  const raw = 0.99 * Math.pow(stepRatio, clearedCount);
-  return Math.floor(raw * 10000) / 10000;
+  const raw = rtp * Math.pow(stepRatio, clearedCount);
+  return Math.max(1.01, Math.floor(raw * 10000) / 10000);
 }
 
-export function startTower(
+export async function startTower(
   user: UserRecord,
   currency: Currency,
   betAmount: number,
@@ -493,7 +567,7 @@ export function startTower(
   walletType: WalletType = 'main'
 ) {
   if (user.activeTower) throw new Error('Finish your active Tower climb first.');
-  const err = validateBetParams(user, currency, betAmount, walletType);
+  const err = validateBetParams(user, currency, betAmount, walletType, 'tower');
   if (err) throw new Error(err);
   if (!TOWER_CONFIG[difficulty]) throw new Error('Invalid tower difficulty.');
 
@@ -508,13 +582,13 @@ export function startTower(
   }
 
   addWalletBalance(user, walletType, -betAmount);
-  recordTransaction(
-    user.id,
+  await recordGameTx(
+    user,
     'bet',
     currency,
     -betAmount,
     `Tower (${difficulty}) stake (${walletLabel(walletType)})`,
-    { walletType }
+    walletType
   );
 
   user.activeTower = {
@@ -535,11 +609,12 @@ export function startTower(
     createdAt: Date.now(),
   };
 
-  saveNow();
+  await saveAndSyncPlayer(user);
   return user.activeTower;
 }
 
-export function pickTowerColumn(user: UserRecord, colIndex: number) {
+export async function pickTowerColumn(user: UserRecord, colIndex: number) {
+  if (user.suspended) throw new Error('Account is suspended.');
   const session = user.activeTower;
   if (!session) throw new Error('No active Tower climb.');
   if (!Number.isInteger(colIndex) || colIndex < 0 || colIndex > 3) {
@@ -578,10 +653,11 @@ export function pickTowerColumn(user: UserRecord, colIndex: number) {
         failedFloor: floorIdx,
         failedCol: colIndex,
         floors: allFloors,
+        houseEdge: getGameHouseEdgePercent('tower'),
       },
     });
 
-    saveNow();
+    await saveAndSyncPlayer(user, bet);
     return {
       status: 'busted' as const,
       floor: floorIdx,
@@ -598,10 +674,10 @@ export function pickTowerColumn(user: UserRecord, colIndex: number) {
   session.multiplier = calcTowerMultiplier(session.difficulty, session.clearedFloors.length);
 
   if (session.currentFloor >= 8) {
-    return cashoutTower(user);
+    return await cashoutTower(user);
   }
 
-  saveNow();
+  await saveAndSyncPlayer(user);
   return {
     status: 'active' as const,
     floor: floorIdx,
@@ -613,7 +689,8 @@ export function pickTowerColumn(user: UserRecord, colIndex: number) {
   };
 }
 
-export function cashoutTower(user: UserRecord) {
+export async function cashoutTower(user: UserRecord) {
+  if (user.suspended) throw new Error('Account is suspended.');
   const session = user.activeTower;
   if (!session) throw new Error('No active Tower climb.');
   if (session.clearedFloors.length < 1) {
@@ -621,15 +698,15 @@ export function cashoutTower(user: UserRecord) {
   }
 
   const walletType = session.walletType || 'main';
-  const payout = roundCrypto(session.currency, session.betAmount * session.multiplier);
+  const payout = capGamePayout(session.currency, session.betAmount * session.multiplier);
   addWalletBalance(user, walletType, payout);
-  recordTransaction(
-    user.id,
+  await recordGameTx(
+    user,
     'payout',
     session.currency,
     payout,
     `Tower cashout (Floor ${session.clearedFloors.length}/8 @ ${session.multiplier.toFixed(2)}x · ${walletLabel(walletType)})`,
-    { walletType }
+    walletType
   );
 
   const allFloors = session.floors;
@@ -655,10 +732,11 @@ export function cashoutTower(user: UserRecord) {
       difficulty: session.difficulty,
       clearedFloors: cleared,
       floors: allFloors,
+      houseEdge: getGameHouseEdgePercent('tower'),
     },
   });
 
-  saveNow();
+  await saveAndSyncPlayer(user, bet);
   return {
     status: 'cashed_out' as const,
     floors: allFloors,
@@ -690,14 +768,14 @@ function isNaturalBlackjack(hand: PlayingCard[]): boolean {
   return hand.length === 2 && handValue(hand).total === 21;
 }
 
-export function startBlackjack(
+export async function startBlackjack(
   user: UserRecord,
   currency: Currency,
   betAmount: number,
   walletType: WalletType = 'main'
 ) {
   if (user.activeBlackjack) throw new Error('Finish your active Blackjack hand first.');
-  const err = validateBetParams(user, currency, betAmount, walletType);
+  const err = validateBetParams(user, currency, betAmount, walletType, 'blackjack');
   if (err) throw new Error(err);
 
   const nonce = user.fairness.nonce++;
@@ -708,17 +786,22 @@ export function startBlackjack(
   const dealerHand = [deck[1], deck[3]];
 
   addWalletBalance(user, walletType, -betAmount);
-  recordTransaction(
-    user.id,
+  await recordGameTx(
+    user,
     'bet',
     currency,
     -betAmount,
     `Blackjack stake (${walletLabel(walletType)})`,
-    { walletType }
+    walletType
   );
 
   const playerNat = isNaturalBlackjack(playerHand);
   const dealerNat = isNaturalBlackjack(dealerHand);
+
+  const bjEdge = getGameHouseEdgePercent('blackjack');
+  const bjScale = ((100 - bjEdge) / 100) / 0.995;
+  const bjWinMult = Math.max(1.1, Math.floor((1 + bjScale) * 10000) / 10000);
+  const bjNaturalMult = Math.max(1.2, Math.floor((1 + 1.5 * bjScale) * 10000) / 10000);
 
   if (playerNat || dealerNat) {
     let multiplier = 0;
@@ -727,19 +810,19 @@ export function startBlackjack(
       multiplier = 1;
       outcome = 'push';
     } else if (playerNat) {
-      multiplier = 2.5;
+      multiplier = bjNaturalMult;
       outcome = 'blackjack';
     }
-    const payout = roundCrypto(currency, betAmount * multiplier);
+    const payout = multiplier > 0 ? capGamePayout(currency, betAmount * multiplier) : 0;
     if (payout > 0) {
       addWalletBalance(user, walletType, payout);
-      recordTransaction(
-        user.id,
+      await recordGameTx(
+        user,
         'payout',
         currency,
         payout,
         `Blackjack ${outcome} (${multiplier}x)`,
-        { walletType }
+        walletType
       );
     }
     const bet = finalizeBetRecord({
@@ -749,22 +832,22 @@ export function startBlackjack(
       walletType,
       betAmount,
       multiplier,
-      effectiveOdd: outcome === 'push' ? 1 : outcome === 'blackjack' ? 2.5 : 2,
+      effectiveOdd: outcome === 'push' ? 1 : outcome === 'blackjack' ? bjNaturalMult : bjWinMult,
       payoutAmount: payout,
       won: outcome === 'blackjack',
       qualifiesForWager: outcome !== 'push',
       summary:
         outcome === 'blackjack'
-          ? 'Natural Blackjack! (3:2)'
+          ? `Natural Blackjack! (${bjNaturalMult.toFixed(2)}x)`
           : outcome === 'push'
           ? 'Push (Both Natural 21)'
           : 'Dealer Natural Blackjack',
       serverSeedHash,
       clientSeed,
       nonce,
-      gameData: { playerHand, dealerHand, outcome },
+      gameData: { playerHand, dealerHand, outcome, houseEdge: bjEdge },
     });
-    saveNow();
+    await saveAndSyncPlayer(user, bet);
     return {
       status: 'finished' as const,
       outcome,
@@ -796,7 +879,7 @@ export function startBlackjack(
     createdAt: Date.now(),
   };
 
-  saveNow();
+  await saveAndSyncPlayer(user);
   return {
     status: 'active' as const,
     playerHand,
@@ -806,7 +889,8 @@ export function startBlackjack(
   };
 }
 
-export function actionBlackjack(user: UserRecord, action: 'hit' | 'stand' | 'double') {
+export async function actionBlackjack(user: UserRecord, action: 'hit' | 'stand' | 'double') {
+  if (user.suspended) throw new Error('Account is suspended.');
   const session = user.activeBlackjack;
   if (!session) throw new Error('No active Blackjack hand.');
   const walletType = session.walletType || 'main';
@@ -819,9 +903,7 @@ export function actionBlackjack(user: UserRecord, action: 'hit' | 'stand' | 'dou
       throw new Error(`Insufficient balance to double down.`);
     }
     addWalletBalance(user, walletType, -session.betAmount);
-    recordTransaction(user.id, 'bet', session.currency, -session.betAmount, 'Blackjack double down', {
-      walletType,
-    });
+    await recordGameTx(user, 'bet', session.currency, -session.betAmount, 'Blackjack double down', walletType);
     session.betAmount = roundCrypto(session.currency, session.betAmount * 2);
     session.doubled = true;
     session.playerHand.push(session.deck[session.deckIndex++]);
@@ -855,7 +937,7 @@ export function actionBlackjack(user: UserRecord, action: 'hit' | 'stand' | 'dou
       gameData: { playerHand, dealerHand, outcome: 'bust' },
     });
 
-    saveNow();
+    await saveAndSyncPlayer(user, bet);
     return {
       status: 'finished' as const,
       outcome: 'bust' as const,
@@ -874,27 +956,30 @@ export function actionBlackjack(user: UserRecord, action: 'hit' | 'stand' | 'dou
       session.dealerHand.push(session.deck[session.deckIndex++]);
     }
     const dVal = handValue(session.dealerHand).total;
+    const bjEdge = getGameHouseEdgePercent('blackjack');
+    const bjScale = ((100 - bjEdge) / 100) / 0.995;
+    const bjWinMult = Math.max(1.1, Math.floor((1 + bjScale) * 10000) / 10000);
     let outcome: 'win' | 'lose' | 'push' = 'lose';
     let multiplier = 0;
 
     if (dVal > 21 || pVal > dVal) {
       outcome = 'win';
-      multiplier = 2;
+      multiplier = bjWinMult;
     } else if (pVal === dVal) {
       outcome = 'push';
       multiplier = 1;
     }
 
-    const payout = roundCrypto(session.currency, session.betAmount * multiplier);
+    const payout = multiplier > 0 ? capGamePayout(session.currency, session.betAmount * multiplier) : 0;
     if (payout > 0) {
       addWalletBalance(user, walletType, payout);
-      recordTransaction(
-        user.id,
+      await recordGameTx(
+        user,
         'payout',
         session.currency,
         payout,
         `Blackjack ${outcome} (${pVal} vs ${dVal})`,
-        { walletType }
+        walletType
       );
     }
 
@@ -909,7 +994,7 @@ export function actionBlackjack(user: UserRecord, action: 'hit' | 'stand' | 'dou
       walletType,
       betAmount: session.betAmount,
       multiplier,
-      effectiveOdd: outcome === 'push' ? 1 : 2,
+      effectiveOdd: outcome === 'push' ? 1 : bjWinMult,
       payoutAmount: payout,
       won: outcome === 'win',
       qualifiesForWager: outcome !== 'push',
@@ -922,10 +1007,10 @@ export function actionBlackjack(user: UserRecord, action: 'hit' | 'stand' | 'dou
       serverSeedHash: session.serverSeedHash,
       clientSeed: session.clientSeed,
       nonce: session.nonce,
-      gameData: { playerHand, dealerHand, outcome },
+      gameData: { playerHand, dealerHand, outcome, houseEdge: bjEdge },
     });
 
-    saveNow();
+    await saveAndSyncPlayer(user, bet);
     return {
       status: 'finished' as const,
       outcome,
@@ -939,7 +1024,7 @@ export function actionBlackjack(user: UserRecord, action: 'hit' | 'stand' | 'dou
     };
   }
 
-  saveNow();
+  await saveAndSyncPlayer(user);
   return {
     status: 'active' as const,
     playerHand: session.playerHand,
@@ -962,14 +1047,14 @@ function baccaratTotal(cards: PlayingCard[]): number {
   return cards.reduce((sum, c) => sum + baccaratCardPoints(c), 0) % 10;
 }
 
-export function playBaccarat(
+export async function playBaccarat(
   user: UserRecord,
   currency: Currency,
   betAmount: number,
   side: 'player' | 'banker' | 'tie',
   walletType: WalletType = 'main'
 ) {
-  const err = validateBetParams(user, currency, betAmount, walletType);
+  const err = validateBetParams(user, currency, betAmount, walletType, 'baccarat');
   if (err) throw new Error(err);
   if (!['player', 'banker', 'tie'].includes(side)) throw new Error('Invalid Baccarat bet side.');
 
@@ -1015,33 +1100,39 @@ export function playBaccarat(
   if (pTotal > bTotal) winner = 'player';
   else if (bTotal > pTotal) winner = 'banker';
 
+  const bacEdge = getGameHouseEdgePercent('baccarat');
+  const bacScale = ((100 - bacEdge) / 100) / 0.99;
+  const playerWinMult = Math.max(1.1, Math.floor((1 + bacScale) * 10000) / 10000);
+  const bankerWinMult = Math.max(1.1, Math.floor((1 + 0.95 * bacScale) * 10000) / 10000);
+  const tieWinMult = Math.max(2, Math.floor((1 + 8 * bacScale) * 10000) / 10000);
+
   let multiplier = 0;
   if (winner === side) {
-    multiplier = side === 'player' ? 2 : side === 'banker' ? 1.95 : 9;
+    multiplier = side === 'player' ? playerWinMult : side === 'banker' ? bankerWinMult : tieWinMult;
   } else if (winner === 'tie' && (side === 'player' || side === 'banker')) {
     multiplier = 1;
   }
 
   addWalletBalance(user, walletType, -betAmount);
-  recordTransaction(
-    user.id,
+  await recordGameTx(
+    user,
     'bet',
     currency,
     -betAmount,
     `Baccarat ${side.toUpperCase()} stake (${walletLabel(walletType)})`,
-    { walletType }
+    walletType
   );
 
-  const payout = roundCrypto(currency, betAmount * multiplier);
+  const payout = multiplier > 0 ? capGamePayout(currency, betAmount * multiplier) : 0;
   if (payout > 0) {
     addWalletBalance(user, walletType, payout);
-    recordTransaction(
-      user.id,
+    await recordGameTx(
+      user,
       'payout',
       currency,
       payout,
       `Baccarat ${winner.toUpperCase()} (P:${pTotal} vs B:${bTotal})`,
-      { walletType }
+      walletType
     );
   }
 
@@ -1053,7 +1144,8 @@ export function playBaccarat(
     walletType,
     betAmount,
     multiplier,
-    effectiveOdd: side === 'tie' ? 9 : multiplier === 1 ? 1 : side === 'banker' ? 1.95 : 2,
+    effectiveOdd:
+      side === 'tie' ? tieWinMult : multiplier === 1 ? 1 : side === 'banker' ? bankerWinMult : playerWinMult,
     payoutAmount: payout,
     won,
     qualifiesForWager: multiplier !== 1,
@@ -1068,10 +1160,11 @@ export function playBaccarat(
       bankerCards,
       playerTotal: pTotal,
       bankerTotal: bTotal,
+      houseEdge: bacEdge,
     },
   });
 
-  saveNow();
+  await saveAndSyncPlayer(user, bet);
   return {
     side,
     winner,
@@ -1088,16 +1181,16 @@ export function playBaccarat(
 }
 
 // =======================
-// 6. LIMBO (1.01x - 1,000,000x, 99% RTP)
+// 6. LIMBO (1.01x - 1,000,000x, Dynamic RTP)
 // =======================
-export function playLimbo(
+export async function playLimbo(
   user: UserRecord,
   currency: Currency,
   betAmount: number,
   targetMultiplier: number,
   walletType: WalletType = 'main'
 ) {
-  const err = validateBetParams(user, currency, betAmount, walletType);
+  const err = validateBetParams(user, currency, betAmount, walletType, 'limbo');
   if (err) throw new Error(err);
   if (
     !Number.isFinite(targetMultiplier) ||
@@ -1108,36 +1201,38 @@ export function playLimbo(
   }
 
   const cleanTarget = Math.round(targetMultiplier * 100) / 100;
-  const winChance = Math.round((99 / cleanTarget) * 10000) / 10000;
+  const houseEdge = getGameHouseEdgePercent('limbo');
+  const rtp = (100 - houseEdge) / 100;
+  const winChance = Math.round(((rtp * 100) / cleanTarget) * 10000) / 10000;
 
   const nonce = user.fairness.nonce++;
   const { serverSeed, serverSeedHash, clientSeed } = user.fairness;
 
   const f = fairFloat(serverSeed, clientSeed, nonce, 0);
-  const rawCrash = 0.99 / Math.max(1e-9, 1 - f);
+  const rawCrash = rtp / Math.max(1e-9, 1 - f);
   const crashMultiplier = Math.min(1_000_000, Math.max(1, Math.floor(rawCrash * 100) / 100));
   const won = crashMultiplier >= cleanTarget;
 
   addWalletBalance(user, walletType, -betAmount);
-  recordTransaction(
-    user.id,
+  await recordGameTx(
+    user,
     'bet',
     currency,
     -betAmount,
     `Limbo target ${cleanTarget.toFixed(2)}x (${walletLabel(walletType)})`,
-    { walletType }
+    walletType
   );
 
-  const payout = won ? roundCrypto(currency, betAmount * cleanTarget) : 0;
+  const payout = won ? capGamePayout(currency, betAmount * cleanTarget) : 0;
   if (won && payout > 0) {
     addWalletBalance(user, walletType, payout);
-    recordTransaction(
-      user.id,
+    await recordGameTx(
+      user,
       'payout',
       currency,
       payout,
       `Limbo win @ ${cleanTarget.toFixed(2)}x (result ${crashMultiplier.toFixed(2)}x)`,
-      { walletType }
+      walletType
     );
   }
 
@@ -1160,14 +1255,16 @@ export function playLimbo(
       targetMultiplier: cleanTarget,
       crashMultiplier,
       winChance,
+      houseEdge,
     },
   });
 
-  saveNow();
+  await saveAndSyncPlayer(user, bet);
   return {
     crashMultiplier,
     targetMultiplier: cleanTarget,
     winChance,
+    houseEdge,
     won,
     multiplier: won ? cleanTarget : 0,
     payout,
@@ -1217,7 +1314,7 @@ export const KENO_PAYOUT_TABLES: Record<KenoRisk, Record<number, number[]>> = {
   },
 };
 
-export function playKeno(
+export async function playKeno(
   user: UserRecord,
   currency: Currency,
   betAmount: number,
@@ -1225,7 +1322,7 @@ export function playKeno(
   risk: KenoRisk = 'medium',
   walletType: WalletType = 'main'
 ) {
-  const err = validateBetParams(user, currency, betAmount, walletType);
+  const err = validateBetParams(user, currency, betAmount, walletType, 'keno');
   if (err) throw new Error(err);
   if (!['low', 'medium', 'high'].includes(risk)) {
     throw new Error('Keno risk must be low, medium, or high.');
@@ -1251,31 +1348,36 @@ export function playKeno(
   const pickSet = new Set(uniquePicks);
   const hits = drawn.filter((n) => pickSet.has(n));
 
-  const table = KENO_PAYOUT_TABLES[risk][uniquePicks.length];
+  const houseEdge = getGameHouseEdgePercent('keno');
+  const kenoScale = ((100 - houseEdge) / 100) / 0.99;
+  const baseTable = KENO_PAYOUT_TABLES[risk][uniquePicks.length];
+  const table = baseTable.map((m) =>
+    m <= 0 ? 0 : Math.max(0.1, Math.round(m * kenoScale * 100) / 100)
+  );
   const multiplier = table[hits.length] ?? 0;
   const firstPositiveMult = table.find((m) => m >= 1.2) ?? table.find((m) => m > 0) ?? 0;
   const won = multiplier > 0;
 
   addWalletBalance(user, walletType, -betAmount);
-  recordTransaction(
-    user.id,
+  await recordGameTx(
+    user,
     'bet',
     currency,
     -betAmount,
     `Keno (${risk}, ${uniquePicks.length} picks · ${walletLabel(walletType)})`,
-    { walletType }
+    walletType
   );
 
-  const payout = won ? roundCrypto(currency, betAmount * multiplier) : 0;
+  const payout = won ? capGamePayout(currency, betAmount * multiplier) : 0;
   if (won && payout > 0) {
     addWalletBalance(user, walletType, payout);
-    recordTransaction(
-      user.id,
+    await recordGameTx(
+      user,
       'payout',
       currency,
       payout,
       `Keno ${hits.length}/${uniquePicks.length} hits @ ${multiplier.toFixed(2)}x`,
-      { walletType }
+      walletType
     );
   }
 
@@ -1303,10 +1405,11 @@ export function playKeno(
       drawn,
       hits,
       hitCount: hits.length,
+      houseEdge,
     },
   });
 
-  saveNow();
+  await saveAndSyncPlayer(user, bet);
   return {
     risk,
     picks: uniquePicks,
@@ -1314,7 +1417,295 @@ export function playKeno(
     hits,
     multiplier,
     payout,
+    houseEdge,
     won,
+    bet,
+  };
+}
+
+// =======================
+// 8. CRASH (Multiplier Rocket Curve, Auto Cashout Target)
+// =======================
+export async function playCrash(
+  user: UserRecord,
+  currency: Currency,
+  betAmount: number,
+  targetMultiplier: number,
+  walletType: WalletType = 'main'
+) {
+  const err = validateBetParams(user, currency, betAmount, walletType, 'crash');
+  if (err) throw new Error(err);
+  if (
+    !Number.isFinite(targetMultiplier) ||
+    targetMultiplier < 1.01 ||
+    targetMultiplier > 1_000_000
+  ) {
+    throw new Error('Auto cashout multiplier must be between 1.01x and 1,000,000x.');
+  }
+
+  const cleanTarget = Math.round(targetMultiplier * 100) / 100;
+  const houseEdge = getGameHouseEdgePercent('crash');
+  const rtp = (100 - houseEdge) / 100;
+  const winChance = Math.round(((rtp * 100) / cleanTarget) * 10000) / 10000;
+
+  const nonce = user.fairness.nonce++;
+  const { serverSeed, serverSeedHash, clientSeed } = user.fairness;
+
+  const f = fairFloat(serverSeed, clientSeed, nonce, 0);
+  const rawCrash = rtp / Math.max(1e-9, 1 - f);
+  const crashMultiplier = Math.min(1_000_000, Math.max(1, Math.floor(rawCrash * 100) / 100));
+  const won = crashMultiplier >= cleanTarget;
+
+  addWalletBalance(user, walletType, -betAmount);
+  await recordGameTx(
+    user,
+    'bet',
+    currency,
+    -betAmount,
+    `Crash target ${cleanTarget.toFixed(2)}x (${walletLabel(walletType)})`,
+    walletType
+  );
+
+  const payout = won ? capGamePayout(currency, betAmount * cleanTarget) : 0;
+  if (won && payout > 0) {
+    addWalletBalance(user, walletType, payout);
+    await recordGameTx(
+      user,
+      'payout',
+      currency,
+      payout,
+      `Crash cashed out @ ${cleanTarget.toFixed(2)}x (crashed ${crashMultiplier.toFixed(2)}x)`,
+      walletType
+    );
+  }
+
+  const bet = finalizeBetRecord({
+    user,
+    game: 'crash',
+    currency,
+    walletType,
+    betAmount,
+    multiplier: won ? cleanTarget : 0,
+    effectiveOdd: cleanTarget,
+    payoutAmount: payout,
+    won,
+    qualifiesForWager: cleanTarget >= 1.2,
+    summary: won
+      ? `Cashed @ ${cleanTarget.toFixed(2)}x (Crash ${crashMultiplier.toFixed(2)}x)`
+      : `Crashed @ ${crashMultiplier.toFixed(2)}x (Target ${cleanTarget.toFixed(2)}x)`,
+    serverSeedHash,
+    clientSeed,
+    nonce,
+    gameData: {
+      targetMultiplier: cleanTarget,
+      crashMultiplier,
+      winChance,
+      houseEdge,
+    },
+  });
+
+  await saveAndSyncPlayer(user, bet);
+  return {
+    crashMultiplier,
+    targetMultiplier: cleanTarget,
+    winChance,
+    houseEdge,
+    won,
+    multiplier: won ? cleanTarget : 0,
+    payout,
+    bet,
+  };
+}
+
+// =======================
+// 9. SLIDE (Horizontal Multiplier Reel)
+// =======================
+export async function playSlide(
+  user: UserRecord,
+  currency: Currency,
+  betAmount: number,
+  targetMultiplier: number,
+  walletType: WalletType = 'main'
+) {
+  const err = validateBetParams(user, currency, betAmount, walletType, 'slide');
+  if (err) throw new Error(err);
+  if (
+    !Number.isFinite(targetMultiplier) ||
+    targetMultiplier < 1.01 ||
+    targetMultiplier > 1_000_000
+  ) {
+    throw new Error('Target multiplier must be between 1.01x and 1,000,000x.');
+  }
+
+  const cleanTarget = Math.round(targetMultiplier * 100) / 100;
+  const houseEdge = getGameHouseEdgePercent('slide');
+  const rtp = (100 - houseEdge) / 100;
+  const winChance = Math.round(((rtp * 100) / cleanTarget) * 10000) / 10000;
+
+  const nonce = user.fairness.nonce++;
+  const { serverSeed, serverSeedHash, clientSeed } = user.fairness;
+
+  const f = fairFloat(serverSeed, clientSeed, nonce, 0);
+  const rawCrash = rtp / Math.max(1e-9, 1 - f);
+  const crashMultiplier = Math.min(1_000_000, Math.max(1, Math.floor(rawCrash * 100) / 100));
+  const won = crashMultiplier >= cleanTarget;
+
+  addWalletBalance(user, walletType, -betAmount);
+  await recordGameTx(
+    user,
+    'bet',
+    currency,
+    -betAmount,
+    `Slide target ${cleanTarget.toFixed(2)}x (${walletLabel(walletType)})`,
+    walletType
+  );
+
+  const payout = won ? capGamePayout(currency, betAmount * cleanTarget) : 0;
+  if (won && payout > 0) {
+    addWalletBalance(user, walletType, payout);
+    await recordGameTx(
+      user,
+      'payout',
+      currency,
+      payout,
+      `Slide win @ ${cleanTarget.toFixed(2)}x (landed ${crashMultiplier.toFixed(2)}x)`,
+      walletType
+    );
+  }
+
+  const bet = finalizeBetRecord({
+    user,
+    game: 'slide',
+    currency,
+    walletType,
+    betAmount,
+    multiplier: won ? cleanTarget : 0,
+    effectiveOdd: cleanTarget,
+    payoutAmount: payout,
+    won,
+    qualifiesForWager: cleanTarget >= 1.2,
+    summary: won
+      ? `Slid to ${crashMultiplier.toFixed(2)}x (Target ${cleanTarget.toFixed(2)}x)`
+      : `Stopped at ${crashMultiplier.toFixed(2)}x (Target ${cleanTarget.toFixed(2)}x)`,
+    serverSeedHash,
+    clientSeed,
+    nonce,
+    gameData: {
+      targetMultiplier: cleanTarget,
+      crashMultiplier,
+      winChance,
+      houseEdge,
+    },
+  });
+
+  await saveAndSyncPlayer(user, bet);
+  return {
+    crashMultiplier,
+    targetMultiplier: cleanTarget,
+    winChance,
+    houseEdge,
+    won,
+    multiplier: won ? cleanTarget : 0,
+    payout,
+    bet,
+  };
+}
+
+// =======================
+// 10. COLOR GAME (Red 45% / Green 45% / Violet 10%)
+// =======================
+export function getColorGameMultipliers(houseEdgePercent = getGameHouseEdgePercent('color_game')) {
+  const rtp = (100 - Math.min(25, Math.max(0.1, houseEdgePercent))) / 100;
+  return {
+    red: Math.max(1.05, Math.floor(((100 / 45) * rtp) * 100) / 100),
+    green: Math.max(1.05, Math.floor(((100 / 45) * rtp) * 100) / 100),
+    violet: Math.max(1.2, Math.floor(((100 / 10) * rtp) * 100) / 100),
+  };
+}
+
+export async function playColorGame(
+  user: UserRecord,
+  currency: Currency,
+  betAmount: number,
+  choice: ColorGameChoice,
+  walletType: WalletType = 'main'
+) {
+  const err = validateBetParams(user, currency, betAmount, walletType, 'color_game');
+  if (err) throw new Error(err);
+  if (choice !== 'red' && choice !== 'green' && choice !== 'violet') {
+    throw new Error('Pick Red, Green, or Violet.');
+  }
+
+  const houseEdge = getGameHouseEdgePercent('color_game');
+  const multipliers = getColorGameMultipliers(houseEdge);
+  const chosenMult = multipliers[choice];
+
+  const nonce = user.fairness.nonce++;
+  const { serverSeed, serverSeedHash, clientSeed } = user.fairness;
+
+  const roll = Math.floor(fairFloat(serverSeed, clientSeed, nonce, 0) * 100);
+  const outcomeColor: ColorGameChoice = roll < 45 ? 'red' : roll < 90 ? 'green' : 'violet';
+  const won = outcomeColor === choice;
+  const multiplier = won ? chosenMult : 0;
+
+  addWalletBalance(user, walletType, -betAmount);
+  await recordGameTx(
+    user,
+    'bet',
+    currency,
+    -betAmount,
+    `Color Game ${choice.toUpperCase()} (${chosenMult.toFixed(2)}x · ${walletLabel(walletType)})`,
+    walletType
+  );
+
+  const payout = won ? capGamePayout(currency, betAmount * chosenMult) : 0;
+  if (won && payout > 0) {
+    addWalletBalance(user, walletType, payout);
+    await recordGameTx(
+      user,
+      'payout',
+      currency,
+      payout,
+      `Color Game ${outcomeColor.toUpperCase()} #${roll.toString().padStart(2, '0')} @ ${chosenMult.toFixed(2)}x`,
+      walletType
+    );
+  }
+
+  const bet = finalizeBetRecord({
+    user,
+    game: 'color_game',
+    currency,
+    walletType,
+    betAmount,
+    multiplier,
+    effectiveOdd: chosenMult,
+    payoutAmount: payout,
+    won,
+    qualifiesForWager: chosenMult >= 1.2,
+    summary: `Landed ${outcomeColor.toUpperCase()} #${roll.toString().padStart(2, '0')} (Picked ${choice.toUpperCase()})`,
+    serverSeedHash,
+    clientSeed,
+    nonce,
+    gameData: {
+      choice,
+      outcomeColor,
+      roll,
+      chosenMultiplier: chosenMult,
+      houseEdge,
+    },
+  });
+
+  await saveAndSyncPlayer(user, bet);
+  return {
+    choice,
+    outcomeColor,
+    roll,
+    chosenMultiplier: chosenMult,
+    multipliers,
+    houseEdge,
+    won,
+    multiplier,
+    payout,
     bet,
   };
 }
@@ -1322,7 +1713,8 @@ export function playKeno(
 // =======================
 // PROVABLY FAIR SEED ROTATION
 // =======================
-export function rotateServerSeed(user: UserRecord) {
+export async function rotateServerSeed(user: UserRecord) {
+  if (user.suspended) throw new Error('Account is suspended.');
   if (user.activeMines || user.activeTower || user.activeBlackjack) {
     throw new Error('Complete your active game before rotating your server seed.');
   }
@@ -1353,7 +1745,10 @@ export function rotateServerSeed(user: UserRecord) {
   user.fairness.serverSeedHash = sha256Hex(newSeed);
   user.fairness.nonce = 0;
 
-  saveNow();
+  if (isDbLoaded()) {
+    await revealBetsServerSeedDb(user.id, oldHash, oldSeed);
+  }
+  await saveAndSyncPlayer(user);
   return {
     revealedServerSeed: oldSeed,
     revealedServerSeedHash: oldHash,

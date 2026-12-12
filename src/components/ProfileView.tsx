@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, CheckCircle2, Moon, Sun, Trash2, User } from 'lucide-react';
+import { Camera, CheckCircle2, Mail, Moon, Sun, Trash2, User } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import type { ThemeMode } from '../lib/theme';
 import type { ClientUser } from '../types';
@@ -74,6 +74,8 @@ export function ProfileView({
   const [avatarTouched, setAvatarTouched] = useState(false);
   const [processingImage, setProcessingImage] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [emailSaving, setEmailSaving] = useState(false);
+  const [emailPrefMsg, setEmailPrefMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -87,17 +89,17 @@ export function ProfileView({
   }, [user?.id, user?.username, user?.avatarUrl]);
 
   const appearanceCard = (
-    <div className="bg-white dark:bg-[#131722] border border-slate-200 dark:border-slate-800/80 rounded-xl p-5 space-y-4 shadow-xs dark:shadow-none">
+    <div className="bg-white dark:bg-[#0B0E16] border border-slate-200 dark:border-white/[0.08] rounded-xl p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
             Display Theme
           </h2>
           <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-            Switch between bright Light Mode and Night Dark Mode across the entire platform.
+            Switch between Daylight Mode and Carbon Black Mode across the platform.
           </p>
         </div>
-        <span className="text-[11px] font-mono font-semibold uppercase px-2.5 py-1 rounded-md bg-slate-100 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
+        <span className="text-[11px] font-mono font-semibold uppercase px-2.5 py-1 rounded-md bg-slate-100 dark:bg-[#06070A] border border-slate-200 dark:border-white/[0.08] text-slate-700 dark:text-slate-300">
           Active: {theme === 'light' ? 'Light' : 'Dark'}
         </span>
       </div>
@@ -108,11 +110,11 @@ export function ProfileView({
           onClick={() => onThemeChange?.('light')}
           className={`flex items-center gap-3 p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
             theme === 'light'
-              ? 'bg-emerald-500/10 border-emerald-500 text-slate-900 shadow-xs'
-              : 'bg-slate-50 dark:bg-[#0B0E14] border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
+              ? 'bg-blue-600/10 border-blue-600 text-slate-900 shadow-xs'
+              : 'bg-slate-50 dark:bg-[#06070A] border-slate-200 dark:border-white/[0.08] text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-white/20'
           }`}
         >
-          <div className="w-9 h-9 rounded-lg bg-amber-500/15 border border-amber-500/35 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+          <div className="w-9 h-9 rounded-lg bg-yellow-400/15 border border-yellow-400/40 text-yellow-600 dark:text-yellow-400 flex items-center justify-center shrink-0">
             <Sun className="w-4 h-4" />
           </div>
           <div className="min-w-0">
@@ -128,17 +130,17 @@ export function ProfileView({
           onClick={() => onThemeChange?.('dark')}
           className={`flex items-center gap-3 p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
             theme === 'dark'
-              ? 'bg-emerald-500/15 border-emerald-500 text-white shadow-xs'
-              : 'bg-slate-50 dark:bg-[#0B0E14] border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
+              ? 'bg-blue-600/15 border-blue-500 text-white shadow-xs'
+              : 'bg-slate-50 dark:bg-[#06070A] border-slate-200 dark:border-white/[0.08] text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-white/20'
           }`}
         >
-          <div className="w-9 h-9 rounded-lg bg-slate-800 border border-slate-700 text-emerald-400 flex items-center justify-center shrink-0">
+          <div className="w-9 h-9 rounded-lg bg-blue-600/20 border border-blue-500/40 text-blue-400 flex items-center justify-center shrink-0">
             <Moon className="w-4 h-4" />
           </div>
           <div className="min-w-0">
             <div className="text-xs font-semibold text-slate-900 dark:text-white">Dark Theme</div>
             <div className="text-[11px] text-slate-600 dark:text-slate-400">
-              Deep slate interface for low-light play
+              Carbon black interface for low-light play
             </div>
           </div>
         </button>
@@ -149,8 +151,8 @@ export function ProfileView({
   if (!user) {
     return (
       <div className="space-y-6 max-w-3xl">
-        <div className="bg-white dark:bg-[#131722] border border-slate-200 dark:border-slate-800/80 rounded-xl p-8 text-center space-y-3 shadow-xs dark:shadow-none">
-          <User className="w-8 h-8 text-emerald-600 dark:text-emerald-400 mx-auto" />
+        <div className="bg-white dark:bg-[#0B0E16] border border-slate-200 dark:border-white/[0.08] rounded-xl p-8 text-center space-y-3">
+          <User className="w-8 h-8 text-blue-600 dark:text-blue-400 mx-auto" />
           <h2 className="text-lg font-bold text-slate-900 dark:text-white">Player Profile</h2>
           <p className="text-xs text-slate-600 dark:text-slate-400 max-w-md mx-auto">
             Sign in to customize your public username and upload a profile avatar across player chat and live games.
@@ -158,7 +160,7 @@ export function ProfileView({
           <button
             type="button"
             onClick={onRequireAuth}
-            className="px-5 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs cursor-pointer"
+            className="px-5 py-2.5 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-bold text-xs cursor-pointer"
           >
             Sign In
           </button>
@@ -254,17 +256,46 @@ export function ProfileView({
     }
   };
 
+  const handleToggleEmailPromos = async (nextEnabled: boolean) => {
+    setEmailPrefMsg(null);
+    setEmailSaving(true);
+    try {
+      const res = await apiRequest<{
+        ok: boolean;
+        emailPromosEnabled: boolean;
+        user: ClientUser;
+      }>('/api/profile/email-preferences', {
+        method: 'POST',
+        body: JSON.stringify({ emailPromosEnabled: nextEnabled }),
+      });
+      onUserUpdate(res.user);
+      setEmailPrefMsg({
+        ok: true,
+        text: res.emailPromosEnabled
+          ? 'Promotional & bonus email alerts enabled.'
+          : 'Promotional emails paused. Deposit & withdrawal receipts remain active.',
+      });
+    } catch (err) {
+      setEmailPrefMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Unable to update email preferences.',
+      });
+    } finally {
+      setEmailSaving(false);
+    }
+  };
+
   return (
-    <div className="space-y-6 max-w-3xl">
+    <div className="space-y-6 max-w-3xl animate-fade-up">
       <div>
-        <h1 className="text-xl font-bold text-slate-900 dark:text-white">Player Profile</h1>
+        <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">Player Profile</h1>
         <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
           Set your public display username, switch light/dark mode, and install the Android mobile app.
         </p>
       </div>
 
       {/* Avatar & Identity Card */}
-      <div className="bg-white dark:bg-[#131722] border border-slate-200 dark:border-slate-800/80 rounded-xl p-6 space-y-6 shadow-xs dark:shadow-none">
+      <div className="bg-white dark:bg-[#0B0E16] border border-slate-200 dark:border-white/[0.08] rounded-xl p-6 space-y-6">
         <div className="flex flex-wrap items-center gap-5">
           <PlayerAvatar
             username={username || user.username}
@@ -293,7 +324,7 @@ export function ProfileView({
                 type="button"
                 disabled={processingImage || saving}
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-bold text-xs cursor-pointer disabled:opacity-50"
               >
                 <Camera className="w-3.5 h-3.5" />
                 {processingImage ? 'Processing...' : avatarPreview ? 'Change Avatar' : 'Upload Avatar'}
@@ -304,7 +335,7 @@ export function ProfileView({
                   type="button"
                   disabled={processingImage || saving}
                   onClick={() => void handleRemoveAvatar()}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#1A202E] dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-300 cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#121622] dark:hover:bg-red-500/15 border border-slate-300 dark:border-white/[0.08] text-xs text-slate-700 dark:text-slate-300 hover:text-red-600 dark:hover:text-red-400 cursor-pointer disabled:opacity-50"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   Remove
@@ -319,7 +350,7 @@ export function ProfileView({
 
         <form
           onSubmit={(e) => void handleSaveProfile(e)}
-          className="pt-5 border-t border-slate-200 dark:border-slate-800/80 space-y-4"
+          className="pt-5 border-t border-slate-200 dark:border-white/[0.08] space-y-4"
         >
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
@@ -339,7 +370,7 @@ export function ProfileView({
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder="your_username"
-                className="w-full bg-slate-50 dark:bg-[#0B0E14] border border-slate-300 dark:border-slate-800 rounded-lg px-3.5 py-2.5 text-sm font-mono text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+                className="w-full bg-slate-50 dark:bg-[#06070A] border border-slate-300 dark:border-white/[0.08] rounded-lg px-3.5 py-2.5 text-sm font-mono text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
               />
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
                 3–20 characters: letters, numbers, and underscores only.
@@ -350,11 +381,11 @@ export function ProfileView({
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 Account Sign-In Method
               </label>
-              <div className="bg-slate-50 dark:bg-[#0B0E14] border border-slate-200 dark:border-slate-800/80 rounded-lg px-3.5 py-2.5 text-sm text-slate-700 dark:text-slate-300 flex items-center justify-between">
+              <div className="bg-slate-50 dark:bg-[#06070A] border border-slate-200 dark:border-white/[0.08] rounded-lg px-3.5 py-2.5 text-sm text-slate-700 dark:text-slate-300 flex items-center justify-between">
                 <span className="capitalize">
                   {user.authMethod === 'google' ? 'Google Sign-In' : 'Email & Password'}
                 </span>
-                <span className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400">
+                <span className="text-[11px] font-mono text-blue-600 dark:text-blue-400">
                   {user.twoFactorEnabled ? '2FA Enabled' : 'Active'}
                 </span>
               </div>
@@ -362,13 +393,13 @@ export function ProfileView({
           </div>
 
           {error && (
-            <div className="text-xs text-rose-700 dark:text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3.5 py-2.5">
+            <div className="text-xs text-red-700 dark:text-red-300 bg-red-500/10 border border-red-500/30 rounded-lg px-3.5 py-2.5">
               {error}
             </div>
           )}
 
           {successMsg && (
-            <div className="text-xs text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded-lg px-3.5 py-2.5 flex items-center gap-2">
+            <div className="text-xs text-blue-700 dark:text-blue-300 bg-blue-500/10 border border-blue-500/30 rounded-lg px-3.5 py-2.5 flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
               <span>{successMsg}</span>
             </div>
@@ -378,12 +409,75 @@ export function ProfileView({
             <button
               type="submit"
               disabled={saving || processingImage}
-              className="px-5 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs cursor-pointer disabled:opacity-50"
+              className="px-5 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs cursor-pointer disabled:opacity-50"
             >
               {saving ? 'Saving...' : 'Save Username'}
             </button>
           </div>
         </form>
+      </div>
+
+      {/* Email Notifications & Promotions */}
+      <div className="bg-white dark:bg-[#0B0E16] border border-slate-200 dark:border-white/[0.08] rounded-xl p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+              <Mail className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                Email Alerts &amp; Promotions
+              </h2>
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                Automatic email notifications sent to <span className="font-mono text-slate-800 dark:text-slate-200">{user.email}</span>.
+              </p>
+            </div>
+          </div>
+          <span className="text-[11px] font-mono font-semibold uppercase px-2.5 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300">
+            Wallet Receipts: Always On
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#06070A] border border-slate-200 dark:border-white/[0.08] space-y-1">
+            <div className="font-semibold text-slate-900 dark:text-white">
+              Deposit &amp; Withdrawal Receipts
+            </div>
+            <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+              Instant confirmation emails whenever you request a deposit or withdrawal, and as soon as it is approved or updated.
+            </p>
+          </div>
+
+          <label className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#06070A] border border-slate-200 dark:border-white/[0.08] flex items-start justify-between gap-3 cursor-pointer hover:border-blue-500/40 transition-colors">
+            <div className="space-y-1">
+              <div className="font-semibold text-slate-900 dark:text-white">
+                Promotions, Cash Codes &amp; Races
+              </div>
+              <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                Receive bonus offers, new promo banners, and limited-claim cash code drops by email.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              disabled={emailSaving}
+              checked={user.emailPromosEnabled !== false}
+              onChange={(e) => void handleToggleEmailPromos(e.target.checked)}
+              className="mt-1 h-4 w-4 accent-emerald-500 cursor-pointer shrink-0"
+            />
+          </label>
+        </div>
+
+        {emailPrefMsg && (
+          <div
+            className={`text-xs rounded-lg px-3.5 py-2 border ${
+              emailPrefMsg.ok
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                : 'bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300'
+            }`}
+          >
+            {emailPrefMsg.text}
+          </div>
+        )}
       </div>
 
       {/* Theme Switcher */}
@@ -394,19 +488,19 @@ export function ProfileView({
 
       {/* Account Snapshot */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="bg-white dark:bg-[#131722] border border-slate-200 dark:border-slate-800/80 rounded-xl p-4 shadow-xs dark:shadow-none">
+        <div className="bg-white dark:bg-[#0B0E16] border border-slate-200 dark:border-white/[0.08] rounded-xl p-4">
           <div className="text-xs text-slate-600 dark:text-slate-400">Main USDT Balance</div>
-          <div className="text-lg font-mono tabular-nums font-bold text-slate-900 dark:text-white mt-1">
+          <div className="text-lg font-mono tabular-nums font-bold text-yellow-600 dark:text-yellow-400 mt-1">
             {formatUsd(user.totalBalanceUsd)}
           </div>
         </div>
-        <div className="bg-white dark:bg-[#131722] border border-slate-200 dark:border-slate-800/80 rounded-xl p-4 shadow-xs dark:shadow-none">
+        <div className="bg-white dark:bg-[#0B0E16] border border-slate-200 dark:border-white/[0.08] rounded-xl p-4">
           <div className="text-xs text-slate-600 dark:text-slate-400">Total Wagered</div>
-          <div className="text-lg font-mono tabular-nums font-bold text-emerald-600 dark:text-emerald-400 mt-1">
+          <div className="text-lg font-mono tabular-nums font-bold text-blue-600 dark:text-blue-400 mt-1">
             {formatUsd(user.wagerCompletedUsd || 0)}
           </div>
         </div>
-        <div className="bg-white dark:bg-[#131722] border border-slate-200 dark:border-slate-800/80 rounded-xl p-4 shadow-xs dark:shadow-none">
+        <div className="bg-white dark:bg-[#0B0E16] border border-slate-200 dark:border-white/[0.08] rounded-xl p-4">
           <div className="text-xs text-slate-600 dark:text-slate-400">Member Since</div>
           <div className="text-lg font-mono tabular-nums font-bold text-slate-800 dark:text-slate-200 mt-1">
             {new Date(user.createdAt).toLocaleDateString()}

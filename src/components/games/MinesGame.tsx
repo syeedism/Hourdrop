@@ -9,6 +9,7 @@ import { BetControls } from './BetControls';
 interface MinesGameProps {
   user: ClientUser | null;
   rates: RainConfig['rates'];
+  houseEdge?: number;
   onUserUpdate: (u: ClientUser) => void;
   onBetCompleted: (b: BetRecord) => void;
   onRequireAuth: () => void;
@@ -17,6 +18,7 @@ interface MinesGameProps {
 export function MinesGame({
   user,
   rates,
+  houseEdge = 1,
   onUserUpdate,
   onBetCompleted,
   onRequireAuth,
@@ -157,32 +159,36 @@ export function MinesGame({
     <div className="flex flex-col gap-3.5">
       {/* Top Compact Viewport-Fit Graphic Vault Board */}
       <div
-        className={`rounded-2xl border border-emerald-500/30 dark:border-emerald-500/25 p-3.5 sm:p-5 flex flex-col items-center justify-between gap-3.5 relative overflow-hidden bg-gradient-to-b from-emerald-50 via-slate-50 to-white dark:bg-[radial-gradient(circle_at_50%_25%,rgba(16,185,129,0.16),rgba(15,23,42,0.94)_58%,#0B0E14_100%)] shadow-sm dark:shadow-none ${
+        className={`rounded-2xl border border-slate-200 dark:border-indigo-300/[0.12] p-3.5 sm:p-5 flex flex-col items-center justify-between gap-3.5 relative overflow-hidden bg-white dark:bg-[#0E1324] ${
           lastResult?.status === 'busted' ? 'animate-board-shake' : ''
         }`}
       >
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-16 left-1/4 w-48 h-48 rounded-full bg-emerald-400/15 dark:bg-emerald-400/10 blur-3xl animate-ambient-float"
+          className="pointer-events-none absolute -top-16 left-1/4 w-56 h-56 rounded-full bg-emerald-500/15 blur-3xl animate-ambient-float"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-16 right-1/4 w-48 h-48 rounded-full bg-teal-400/10 blur-3xl animate-ambient-float"
         />
 
         <div className="w-full flex flex-wrap items-center justify-between gap-2 text-xs z-10">
           <div className="flex items-center gap-2.5">
-            <div className="w-7 h-7 rounded-lg bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center">
-              <Gem className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-emerald-400 to-teal-500 text-slate-950 flex items-center justify-center shadow-sm">
+              <Gem className="w-4 h-4" />
             </div>
             <div>
               <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
-                Emerald Mines
+                Valence Mines
               </span>
               <span className="ml-2 text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                5×5 Vault · Gems: {active ? `${active.revealedTiles.length}/${25 - active.minesCount}` : `${25 - minesCount}`} · Mines: {active ? active.minesCount : minesCount}
+                5×5 · {(100 - Math.min(25, Math.max(0.1, Number(houseEdge) || 1))).toFixed(1)}% RTP · Gems: {active ? `${active.revealedTiles.length}/${25 - active.minesCount}` : `${25 - minesCount}`} · Mines: {active ? active.minesCount : minesCount}
               </span>
             </div>
           </div>
           <div
             key={active ? active.revealedTiles.length : 'idle'}
-            className="font-mono tabular-nums font-bold text-amber-700 dark:text-amber-300 animate-game-pop"
+            className="font-mono tabular-nums font-bold text-emerald-600 dark:text-emerald-400 animate-game-pop"
           >
             {active ? `Live ${active.multiplier.toFixed(2)}x` : 'Pick any tile after starting'}
           </div>
@@ -197,19 +203,19 @@ export function MinesGame({
             const isGem = Boolean(isRevealedActive || isRevealedEnd);
 
             let tileStyle =
-              'bg-gradient-to-b from-white to-slate-100 dark:from-[#232d42] dark:to-[#171e2d] border-slate-300 dark:border-slate-600/80 shadow-[0_3px_0_0_#cbd5e1] dark:shadow-[0_3px_0_0_#0b0f18] hover:-translate-y-0.5 hover:border-emerald-500 dark:hover:border-emerald-400/70 hover:from-emerald-50 dark:hover:from-[#293650] cursor-pointer';
+              'bg-slate-50 dark:bg-[#141B32] border-slate-300 dark:border-indigo-300/[0.16] shadow-[0_3px_0_0_#cbd5e1] dark:shadow-[0_3px_0_0_#070914] hover:-translate-y-0.5 hover:border-emerald-500 dark:hover:border-emerald-400 cursor-pointer';
             if (isGem) {
               tileStyle =
-                'bg-gradient-to-br from-emerald-500/25 via-teal-500/15 to-emerald-100 dark:from-emerald-500/30 dark:via-teal-500/20 dark:to-[#0d2620] border-emerald-500 dark:border-emerald-400 shadow-[0_0_18px_-4px_rgba(16,185,129,0.55)]';
+                'bg-emerald-500/15 dark:bg-emerald-500/20 border-emerald-500 dark:border-emerald-400 shadow-[0_0_18px_-4px_rgba(16,185,129,0.55)] animate-tile-flip';
             } else if (isHitMine) {
               tileStyle =
-                'bg-gradient-to-br from-rose-500/35 via-orange-500/20 to-rose-100 dark:from-rose-600/45 dark:via-orange-600/25 dark:to-[#2a0c14] border-rose-500 dark:border-rose-400 shadow-[0_0_22px_-2px_rgba(244,63,94,0.65)]';
+                'bg-rose-500/25 dark:bg-rose-600/35 border-rose-500 dark:border-rose-400 shadow-[0_0_22px_-2px_rgba(244,63,94,0.65)] animate-tile-flip';
             } else if (isMineEnd) {
               tileStyle =
-                'bg-gradient-to-br from-rose-500/15 to-rose-50 dark:from-rose-500/20 dark:to-[#1f1018] border-rose-400 dark:border-rose-500/45';
+                'bg-rose-500/12 border-rose-400 dark:border-rose-500/45 animate-tile-flip';
             } else if (!active) {
               tileStyle =
-                'bg-gradient-to-b from-slate-100 to-slate-200/80 dark:from-[#1a2234] dark:to-[#121825] border-slate-300 dark:border-slate-800/90 opacity-90 dark:opacity-85';
+                'bg-slate-100 dark:bg-[#090D1A] border-slate-300 dark:border-indigo-300/[0.08] opacity-90';
             }
 
             return (
@@ -225,25 +231,25 @@ export function MinesGame({
                   <>
                     <span
                       aria-hidden="true"
-                      className="pointer-events-none absolute inset-1 rounded-lg border border-emerald-400/60 dark:border-emerald-300/60 animate-win-ring"
+                      className="pointer-events-none absolute inset-1 rounded-lg border border-emerald-400/65 animate-win-ring"
                     />
                     <svg
-                      className="w-6 h-6 sm:w-7 sm:h-7 drop-shadow-[0_0_8px_rgba(16,185,129,0.6)] animate-game-pop"
+                      className="w-6 h-6 sm:w-7 sm:h-7 drop-shadow-[0_0_8px_rgba(16,185,129,0.65)] animate-game-pop"
                       viewBox="0 0 40 40"
                       fill="none"
                     >
                       <polygon
                         points="12,6 28,6 36,16 20,35 4,16"
                         fill="url(#gemGrad)"
-                        stroke="#10b981"
+                        stroke="#34d399"
                         strokeWidth="1.6"
                       />
                       <polygon points="12,6 20,16 28,6" fill="#a7f3d0" fillOpacity="0.7" />
-                      <polygon points="20,16 36,16 20,35" fill="#059669" fillOpacity="0.55" />
+                      <polygon points="20,16 36,16 20,35" fill="#0d9488" fillOpacity="0.65" />
                       <defs>
                         <linearGradient id="gemGrad" x1="4" y1="6" x2="36" y2="35" gradientUnits="userSpaceOnUse">
                           <stop stopColor="#34d399" />
-                          <stop offset="1" stopColor="#0d9488" />
+                          <stop offset="1" stopColor="#06b6d4" />
                         </linearGradient>
                       </defs>
                     </svg>
@@ -267,30 +273,38 @@ export function MinesGame({
                   </div>
                 )}
                 {!isGem && !isMineEnd && active && (
-                  <span className="w-2 h-2 rounded-full bg-emerald-500/40 dark:bg-emerald-400/30 transition-transform group-hover:scale-125" />
+                  <span className="w-2 h-2 rounded-full bg-emerald-500/45 dark:bg-emerald-400/35" />
                 )}
               </button>
             );
           })}
         </div>
 
-        <div className="min-h-[32px] flex items-center justify-center z-10">
+        <div className="min-h-[32px] flex items-center justify-center z-10 relative">
           {lastResult ? (
-            <div
-              className={`px-4 py-1.5 rounded-xl border text-xs font-mono tabular-nums font-semibold flex items-center gap-2 shadow-sm dark:shadow-lg animate-game-pop ${
-                lastResult.status === 'cashed_out'
-                  ? 'bg-emerald-500/15 dark:bg-emerald-500/20 border-emerald-500/60 dark:border-emerald-400/60 text-emerald-800 dark:text-emerald-200'
-                  : 'bg-rose-500/15 dark:bg-rose-500/20 border-rose-500/60 dark:border-rose-400/60 text-rose-800 dark:text-rose-200'
-              }`}
-            >
-              {lastResult.status === 'cashed_out' ? (
-                <span>
-                  Cashed out {lastResult.multiplier.toFixed(2)}x · Won{' '}
-                  {formatCryptoAmount(lastResult.payout || 0, 'USDT')} USDT
-                </span>
-              ) : (
-                <span>Mine detonated · Round lost</span>
+            <div className="relative">
+              {lastResult.status === 'cashed_out' && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -inset-2 rounded-2xl border border-emerald-400/60 animate-win-burst"
+                />
               )}
+              <div
+                className={`relative px-4 py-1.5 rounded-xl border text-xs font-mono tabular-nums font-semibold flex items-center gap-2 animate-game-pop ${
+                  lastResult.status === 'cashed_out'
+                    ? 'bg-emerald-500/15 border-emerald-400/60 text-emerald-800 dark:text-emerald-200'
+                    : 'bg-rose-500/15 border-rose-500/60 text-rose-700 dark:text-rose-200'
+                }`}
+              >
+                {lastResult.status === 'cashed_out' ? (
+                  <span>
+                    Cashed out {lastResult.multiplier.toFixed(2)}x · Won{' '}
+                    {formatCryptoAmount(lastResult.payout || 0, 'USDT')} USDT
+                  </span>
+                ) : (
+                  <span>Mine detonated · Round lost</span>
+                )}
+              </div>
             </div>
           ) : (
             <span className="text-[11px] text-slate-600 dark:text-slate-400 text-center">
@@ -301,13 +315,13 @@ export function MinesGame({
       </div>
 
       {/* Bottom Game Control Panel */}
-      <div className="bg-white dark:bg-gradient-to-b dark:from-[#151b29] dark:to-[#111622] border border-emerald-500/30 dark:border-emerald-500/25 rounded-2xl p-3.5 sm:p-4 shadow-sm dark:shadow-xl space-y-3">
+      <div className="bg-white dark:bg-[#0E1324] border border-slate-200 dark:border-indigo-300/[0.12] rounded-2xl p-3.5 sm:p-4 space-y-3">
         {active && (
-          <div className="bg-emerald-500/10 dark:bg-gradient-to-r dark:from-emerald-500/15 dark:to-[#0B0E14] border border-emerald-500/35 rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-3 text-xs animate-game-pop">
+          <div className="bg-emerald-500/10 border border-emerald-500/35 rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-3 text-xs animate-game-pop">
             <div className="flex items-center gap-4">
               <span>
                 <span className="text-slate-600 dark:text-slate-400 mr-1.5">Gems:</span>
-                <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-300 font-semibold">
+                <span className="font-mono tabular-nums text-emerald-600 dark:text-emerald-400 font-semibold">
                   {active.revealedTiles.length} / {25 - active.minesCount}
                 </span>
               </span>
@@ -370,8 +384,8 @@ export function MinesGame({
                   onClick={() => setMinesCount(preset)}
                   className={`py-1 text-xs font-mono font-semibold rounded-lg border transition-colors cursor-pointer ${
                     minesCount === preset
-                      ? 'bg-emerald-500/15 dark:bg-emerald-500/20 border-emerald-500 dark:border-emerald-400 text-emerald-700 dark:text-emerald-300'
-                      : 'bg-slate-50 dark:bg-[#0B0E14] border-slate-300 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950 border-emerald-400'
+                      : 'bg-slate-50 dark:bg-[#090D1A] border-slate-300 dark:border-indigo-300/[0.1] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   } disabled:opacity-50`}
                 >
                   {preset}
@@ -391,7 +405,7 @@ export function MinesGame({
                 type="button"
                 disabled={loading || active.revealedTiles.length === 0}
                 onClick={handleCashout}
-                className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-amber-400 to-orange-400 hover:from-amber-300 hover:to-orange-300 text-slate-950 font-bold text-xs sm:text-sm transition-all shadow-lg disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-amber-400 to-orange-400 hover:brightness-105 text-slate-950 font-bold text-xs sm:text-sm transition-all disabled:opacity-40 cursor-pointer whitespace-nowrap shadow-md shadow-amber-500/20"
               >
                 Cash Out {active.revealedTiles.length > 0 ? `(${active.multiplier.toFixed(2)}x)` : ''}
               </button>
@@ -400,7 +414,7 @@ export function MinesGame({
                 type="button"
                 disabled={loading}
                 onClick={handleStart}
-                className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-400 to-teal-400 hover:from-emerald-300 hover:to-teal-300 text-slate-950 font-bold text-xs sm:text-sm transition-all shadow-lg disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-400 to-teal-400 hover:brightness-105 text-slate-950 font-bold text-xs sm:text-sm transition-all disabled:opacity-50 cursor-pointer whitespace-nowrap shadow-md shadow-emerald-500/20"
               >
                 {user ? 'Start Mines Round' : 'Sign In to Play'}
               </button>

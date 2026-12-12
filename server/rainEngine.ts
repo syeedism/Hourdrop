@@ -4,6 +4,7 @@ import {
   addWalletWagerRequirement,
   getUsdValue,
   getUserQualifiedWagerUsd,
+  isDbLoaded,
   markAdminSyncNeeded,
   pickRandomBotAvatar,
   recordTransaction,
@@ -14,6 +15,17 @@ import {
   store,
   usdToCurrency,
 } from './store.ts';
+import {
+  upsertBetDb,
+  upsertBotDb,
+  upsertChatMessageDb,
+  upsertCoinDropDb,
+  upsertRainRoundDb,
+  upsertTransactionDb,
+  upsertTriviaDropDb,
+  upsertUserDb,
+  upsertWagerRaceDb,
+} from '../src/db/repository.ts';
 import type {
   BetRecord,
   BotUserRecord,
@@ -23,6 +35,8 @@ import type {
   RainRound,
   TriviaDropRecord,
   UserRecord,
+  WagerRaceRecord,
+  WagerRaceWinner,
 } from './types.ts';
 
 interface ConnectedClient {
@@ -88,10 +102,20 @@ export function broadcastChatMessage(msg: ChatMessage) {
     store.chatMessages.splice(0, store.chatMessages.length - 200);
   }
   saveNow();
+  if (isDbLoaded()) {
+    void upsertChatMessageDb(msg).catch((err) => console.error('[DB] chat upsert failed:', err));
+  }
   broadcastEvent('chat:message', msg);
 }
 
+export function broadcastChatCleared() {
+  broadcastEvent('chat:cleared', { ts: Date.now() });
+}
+
 export function broadcastBet(bet: BetRecord) {
+  if (isDbLoaded()) {
+    void upsertBetDb(bet).catch((err) => console.error('[DB] bet upsert failed:', err));
+  }
   broadcastEvent('bet:new', bet);
 }
 
@@ -124,6 +148,23 @@ export function broadcastTriviaDrops() {
     'trivia:updated',
     (store.triviaDrops || []).slice(0, 15).map((t) => sanitizeTriviaForClient(t))
   );
+}
+
+export function getWagerRaceSummaries() {
+  const races = Array.isArray(store.wagerRaces) ? store.wagerRaces : [];
+  return races.slice(0, 12).map((r) => {
+    const sortedEntries = Object.values(r.entries || {})
+      .sort((a, b) => b.wagerUsd - a.wagerUsd || a.updatedAt - b.updatedAt)
+      .slice(0, 25);
+    return {
+      ...r,
+      leaderboard: sortedEntries,
+    };
+  });
+}
+
+export function broadcastWagerRaces() {
+  broadcastEvent('wager_race:updated', getWagerRaceSummaries());
 }
 
 export function broadcastProfileUpdated(userId: string, username: string, avatarUrl?: string) {
@@ -380,6 +421,10 @@ export function startRainRound(triggeredByAdmin = false, overrideWindowMinutes?:
     createdAt: now,
   });
 
+  saveNow();
+  if (isDbLoaded()) {
+    void upsertRainRoundDb(round).catch((err) => console.error('[DB] rain round upsert failed:', err));
+  }
   broadcastRainState();
   return round;
 }
@@ -430,9 +475,13 @@ export function closeRainRound(): RainRound | null {
     if (!user || user.suspended) continue;
 
     const balanceUsd = getUsdValue(user.balances);
-    if (balanceUsd < round.minBalanceUsd) continue;
+    const hasBypass = Boolean(user.rainBypassRequirements);
+    if (!hasBypass && balanceUsd < round.minBalanceUsd) continue;
 
-    const rawUsdAmount = balanceUsd * (pct / 100);
+    const rawUsdAmount =
+      hasBypass && balanceUsd < round.minBalanceUsd
+        ? 0.01
+        : balanceUsd * (pct / 100);
     const usdAmount = Math.min(rawUsdAmount, maxClaimUsd);
     const wasCapped = rawUsdAmount > maxClaimUsd;
     const cryptoAmount = roundCrypto(
@@ -447,14 +496,16 @@ export function closeRainRound(): RainRound | null {
     );
     addWalletWagerRequirement(user, 'rain', usdAmount * 3);
 
-    recordTransaction(
+    const tx = recordTransaction(
       user.id,
       'airdrop',
       round.payoutCurrency,
       cryptoAmount,
-      `Hourly Rain ${round.roundId} -> Rain Wallet (${wasCapped ? `capped at $${maxClaimUsd.toFixed(2)} max` : `${pct}% of $${balanceUsd.toFixed(2)}`} · 3x wager @ ≥1.2x)`,
-      { walletType: 'rain' }
+      `Hourly Rain ${round.roundId} -> Rain Wallet (${wasCapped ? `capped at $${maxClaimUsd.toFixed(2)} max` : hasBypass && balanceUsd < round.minBalanceUsd ? 'VIP Rain Bypass' : `${pct}% of $${balanceUsd.toFixed(2)}`} · 3x wager @ ≥1.2x)`,
+      { walletType: 'rain', status: 'approved' }
     );
+    void upsertUserDb(user).catch((err) => console.error('[DB] rain payout user failed:', err));
+    void upsertTransactionDb(tx).catch((err) => console.error('[DB] rain payout tx failed:', err));
 
     const claim = {
       userId: user.id,
@@ -511,6 +562,9 @@ export function closeRainRound(): RainRound | null {
   });
 
   saveNow();
+  if (isDbLoaded()) {
+    void upsertRainRoundDb(round).catch((err) => console.error('[DB] close rain round upsert failed:', err));
+  }
   broadcastRainState();
   return round;
 }
@@ -540,14 +594,18 @@ export function joinRainForUser(user: UserRecord) {
   }
 
   const balanceUsd = getUsdValue(user.balances);
-  if (balanceUsd < round.minBalanceUsd) {
+  const hasBypass = Boolean(user.rainBypassRequirements);
+  if (!hasBypass && balanceUsd < round.minBalanceUsd) {
     throw new Error(
       `Minimum $${round.minBalanceUsd.toFixed(2)} USD live wallet balance required to join (current: $${balanceUsd.toFixed(2)}).`
     );
   }
 
   const maxClaimUsd = round.maxClaimUsd ?? store.rainConfig.maxClaimUsd ?? 1;
-  const rawUsdAmount = balanceUsd * (round.rewardPercent / 100);
+  const rawUsdAmount =
+    hasBypass && balanceUsd < round.minBalanceUsd
+      ? 0.01
+      : balanceUsd * (round.rewardPercent / 100);
   const estimatedUsd = Math.min(rawUsdAmount, maxClaimUsd);
   const estimatedCrypto = roundCrypto(
     round.payoutCurrency,
@@ -593,6 +651,9 @@ export function joinRainForUser(user: UserRecord) {
     currency: round.payoutCurrency,
   });
 
+  if (isDbLoaded()) {
+    void upsertRainRoundDb(round).catch((err) => console.error('[DB] join rain upsert failed:', err));
+  }
   broadcastRainState();
 
   return {
@@ -692,6 +753,9 @@ export function startWagerRainRound(
   });
 
   saveNow();
+  if (isDbLoaded()) {
+    void upsertRainRoundDb(round).catch((err) => console.error('[DB] start wager rain upsert failed:', err));
+  }
   broadcastRainState();
   return round;
 }
@@ -736,14 +800,16 @@ export function closeWagerRainRound(): RainRound | null {
       user.rainBalanceUsdt = roundCrypto('USDT', (user.rainBalanceUsdt || 0) + equalShare);
       addWalletWagerRequirement(user, 'rain', equalShare * 3);
 
-      recordTransaction(
+      const tx = recordTransaction(
         user.id,
         'airdrop',
         'USDT',
         equalShare,
         `Wager Rain ${round.roundId} -> Rain Wallet (Equal 1/${totalJoiners} share of $${potUsd.toFixed(2)} pot · 3x wager @ ≥1.2x)`,
-        { walletType: 'rain' }
+        { walletType: 'rain', status: 'approved' }
       );
+      void upsertUserDb(user).catch((err) => console.error('[DB] wager rain payout user failed:', err));
+      void upsertTransactionDb(tx).catch((err) => console.error('[DB] wager rain payout tx failed:', err));
 
       round.claims.push({
         userId: user.id,
@@ -798,6 +864,9 @@ export function closeWagerRainRound(): RainRound | null {
   });
 
   saveNow();
+  if (isDbLoaded()) {
+    void upsertRainRoundDb(round).catch((err) => console.error('[DB] close wager rain upsert failed:', err));
+  }
   broadcastRainState();
   return round;
 }
@@ -830,8 +899,9 @@ export function joinWagerRainForUser(user: UserRecord) {
   const minOdd = round.minOdd ?? store.rainConfig.wagerRainMinOdd ?? 1.2;
   const lookbackDays = round.lookbackDays ?? store.rainConfig.wagerRainLookbackDays ?? 7;
   const qualifiedUsd = getUserQualifiedWagerUsd(user, minOdd, lookbackDays, now);
+  const hasBypass = Boolean(user.rainBypassRequirements);
 
-  if (qualifiedUsd + 1e-9 < minWagerUsd) {
+  if (!hasBypass && qualifiedUsd + 1e-9 < minWagerUsd) {
     throw new Error(
       `Requires $${minWagerUsd.toLocaleString()} wagered at >=${minOdd.toFixed(2)}x odd in the last ${lookbackDays} days (current: $${qualifiedUsd.toFixed(2)}).`
     );
@@ -878,6 +948,9 @@ export function joinWagerRainForUser(user: UserRecord) {
     currency: 'USDT',
   });
 
+  if (isDbLoaded()) {
+    void upsertRainRoundDb(round).catch((err) => console.error('[DB] join wager rain upsert failed:', err));
+  }
   broadcastRainState();
 
   return {
@@ -1138,6 +1211,9 @@ export function postBotChatMessage(bot: BotUserRecord, customText?: string): Cha
   };
   bot.lastChattedAt = msg.createdAt;
   lastBotSpeaker = bot;
+  if (isDbLoaded()) {
+    void upsertBotDb(bot).catch((err) => console.error('[DB] bot chat timestamp failed:', err));
+  }
   broadcastChatMessage(msg);
   return msg;
 }
@@ -1172,14 +1248,16 @@ export function triggerBotChatRain(bot: BotUserRecord): {
     if (!u) continue;
     u.rainBalanceUsdt = roundCrypto('USDT', (u.rainBalanceUsdt || 0) + perShare);
     addWalletWagerRequirement(u, 'rain', perShare * 3);
-    recordTransaction(
+    const tx = recordTransaction(
       u.id,
       'airdrop',
       'USDT',
       perShare,
       `Community Rain -> Rain Wallet (${perShare.toFixed(4)} USDT · 3x wager @ ≥1.2x)`,
-      { walletType: 'rain' }
+      { walletType: 'rain', status: 'approved' }
     );
+    void upsertUserDb(u).catch((err) => console.error('[DB] bot rain user failed:', err));
+    void upsertTransactionDb(tx).catch((err) => console.error('[DB] bot rain tx failed:', err));
     notifyUserWalletUpdated(u.id);
   }
 
@@ -1236,6 +1314,10 @@ export function joinRainForBot(bot: BotUserRecord): RainParticipant {
   bot.lastClaimedRoundId = round.roundId;
   round.participants.push(participant);
   saveNow();
+  if (isDbLoaded()) {
+    void upsertBotDb(bot).catch((err) => console.error('[DB] bot join rain failed:', err));
+    void upsertRainRoundDb(round).catch((err) => console.error('[DB] bot join rain round failed:', err));
+  }
   broadcastRainState();
   return participant;
 }
@@ -1298,6 +1380,9 @@ export function createCoinDrop(params: {
   });
 
   saveNow();
+  if (isDbLoaded()) {
+    void upsertCoinDropDb(drop).catch((err) => console.error('[DB] coinDrop upsert failed:', err));
+  }
   broadcastCoinDrops();
   return drop;
 }
@@ -1322,13 +1407,14 @@ export function joinCoinDropForUser(user: UserRecord, dropId: string): {
   }
 
   const balUsd = getUsdValue(user.balances);
-  if (balUsd + 1e-9 < drop.minBalanceUsd) {
+  const hasBypass = Boolean(user.rainBypassRequirements);
+  if (!hasBypass && balUsd + 1e-9 < drop.minBalanceUsd) {
     throw new Error(
       `Minimum $${drop.minBalanceUsd.toFixed(2)} Main Wallet USDT balance required (current: $${balUsd.toFixed(2)}).`
     );
   }
   const qualifiedWager = getUserQualifiedWagerUsd(user, drop.minOdd, drop.lookbackDays);
-  if (qualifiedWager + 1e-9 < drop.minWagerUsd) {
+  if (!hasBypass && qualifiedWager + 1e-9 < drop.minWagerUsd) {
     throw new Error(
       `Requires $${drop.minWagerUsd.toLocaleString()} wagered @ ≥${drop.minOdd.toFixed(2)}x in ${drop.lookbackDays}d (current: $${qualifiedWager.toFixed(2)}).`
     );
@@ -1349,6 +1435,9 @@ export function joinCoinDropForUser(user: UserRecord, dropId: string): {
     settled = true;
   } else {
     saveNow();
+    if (isDbLoaded()) {
+      void upsertCoinDropDb(drop).catch((err) => console.error('[DB] coinDrop join upsert failed:', err));
+    }
     broadcastCoinDrops();
   }
   return { drop, settled };
@@ -1384,6 +1473,8 @@ export function settleCoinDrop(dropId: string): CoinDropRecord | null {
         `Coin Drop ${drop.title} (${drop.id}) -> ${walletType === 'bonus' ? `Bonus Wallet (${drop.wagerMultiplier}x wager)` : 'Main Wallet (0x wager)'}`,
         { walletType, status: 'approved' }
       );
+      void upsertUserDb(user).catch((err) => console.error('[DB] coinDrop user failed:', err));
+      void upsertTransactionDb(tx).catch((err) => console.error('[DB] coinDrop tx failed:', err));
 
       drop.claims.push({
         userId: user.id,
@@ -1429,6 +1520,9 @@ export function settleCoinDrop(dropId: string): CoinDropRecord | null {
   });
 
   saveNow();
+  if (isDbLoaded()) {
+    void upsertCoinDropDb(drop).catch((err) => console.error('[DB] coinDrop settle failed:', err));
+  }
   broadcastCoinDrops();
   return drop;
 }
@@ -1484,6 +1578,9 @@ export function createTriviaDrop(params: {
   });
 
   saveNow();
+  if (isDbLoaded()) {
+    void upsertTriviaDropDb(trivia).catch((err) => console.error('[DB] trivia upsert failed:', err));
+  }
   broadcastTriviaDrops();
   return trivia;
 }
@@ -1542,6 +1639,8 @@ export function submitTriviaAnswerForUser(
     `Chat Trivia Winner (${trivia.id}) -> ${walletType === 'bonus' ? `Bonus Wallet (${trivia.wagerMultiplier}x wager)` : 'Main Wallet (0x wager)'}`,
     { walletType, status: 'approved' }
   );
+  void upsertUserDb(user).catch((err) => console.error('[DB] trivia user failed:', err));
+  void upsertTransactionDb(tx).catch((err) => console.error('[DB] trivia tx failed:', err));
 
   trivia.winners.push({
     userId: user.id,
@@ -1587,6 +1686,9 @@ export function submitTriviaAnswerForUser(
   });
 
   saveNow();
+  if (isDbLoaded()) {
+    void upsertTriviaDropDb(trivia).catch((err) => console.error('[DB] trivia winner upsert failed:', err));
+  }
   broadcastTriviaDrops();
   return {
     correct: true,
@@ -1618,8 +1720,283 @@ export function closeTriviaDrop(triviaId: string, expired = false): TriviaDropRe
   });
 
   saveNow();
+  if (isDbLoaded()) {
+    void upsertTriviaDropDb(trivia).catch((err) => console.error('[DB] trivia close upsert failed:', err));
+  }
   broadcastTriviaDrops();
   return trivia;
+}
+
+// =======================
+// WAGER RACE & MILESTONE ENGINE
+// =======================
+export function startWagerRace(params: {
+  title: string;
+  prizePoolUsdt: number;
+  prizeSplits: number[];
+  minOdd: number;
+  durationMinutes: number;
+  walletType: 'main' | 'bonus';
+  wagerMultiplier: number;
+  createdBy: string;
+}): WagerRaceRecord {
+  const now = Date.now();
+  if (!Array.isArray(store.wagerRaces)) store.wagerRaces = [];
+
+  const durationMin = Math.max(1, Math.min(10080, Math.round(params.durationMinutes)));
+  const cleanSplits =
+    Array.isArray(params.prizeSplits) && params.prizeSplits.length > 0
+      ? params.prizeSplits.map((n) => Math.max(0.1, Number(n))).slice(0, 10)
+      : [50, 30, 20];
+  const splitSum = cleanSplits.reduce((s, n) => s + n, 0) || 100;
+  const normalizedSplits = cleanSplits.map((n) => Number(((n / splitSum) * 100).toFixed(2)));
+
+  const race: WagerRaceRecord = {
+    id: `RACE-${Math.floor(now / 1000)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+    title: params.title.trim().slice(0, 90) || 'Valence Wager Race',
+    prizePoolUsdt: Number(Math.max(1, params.prizePoolUsdt).toFixed(2)),
+    prizeSplits: normalizedSplits,
+    minOdd: Math.max(1.01, Number(params.minOdd || 1.2)),
+    walletType: params.walletType === 'bonus' ? 'bonus' : 'main',
+    wagerMultiplier: params.walletType === 'bonus' ? Math.max(0, Number(params.wagerMultiplier || 0)) : 0,
+    status: 'LIVE',
+    startedAt: now,
+    endsAt: now + durationMin * 60_000,
+    createdBy: params.createdBy,
+    entries: {},
+    winners: [],
+    totalDistributedUsdt: 0,
+  };
+
+  store.wagerRaces.unshift(race);
+  if (store.wagerRaces.length > 20) store.wagerRaces.length = 20;
+
+  broadcastChatMessage({
+    id: `msg-${crypto.randomUUID()}`,
+    userId: 'rainbot',
+    username: 'ADMIN Wager Race',
+    isAdmin: true,
+    type: 'admin_notice',
+    text: `WAGER RACE LIVE: "${race.title}" — $${race.prizePoolUsdt.toFixed(2)} USDT Prize Pool (${normalizedSplits.length} paid places · ≥${race.minOdd.toFixed(2)}x odd · ${durationMin}m)!`,
+    meta: {
+      title: `Wager Race: ${race.title}`,
+      body: `$${race.prizePoolUsdt.toFixed(2)} USDT Prize Pool for top ${normalizedSplits.length} wagerers (≥${race.minOdd.toFixed(2)}x odd).`,
+      category: 'promo',
+      ctaLabel: 'Join Race',
+      ctaTarget: 'rain',
+      wagerRaceId: race.id,
+    },
+    createdAt: now,
+  });
+
+  saveNow();
+  if (isDbLoaded()) {
+    void upsertWagerRaceDb(race).catch((err) => console.error('[DB] race start upsert failed:', err));
+  }
+  broadcastWagerRaces();
+  return race;
+}
+
+export function settleWagerRace(raceId: string, cancelled = false): WagerRaceRecord | null {
+  if (!Array.isArray(store.wagerRaces)) store.wagerRaces = [];
+  const race = store.wagerRaces.find((r) => r.id === raceId);
+  if (!race || race.status !== 'LIVE') return null;
+
+  const now = Date.now();
+  if (cancelled) {
+    race.status = 'CANCELLED';
+    race.endedAt = now;
+    saveNow();
+    if (isDbLoaded()) {
+      void upsertWagerRaceDb(race).catch((err) => console.error('[DB] race cancel upsert failed:', err));
+    }
+    broadcastWagerRaces();
+    return race;
+  }
+
+  const ranked = Object.values(race.entries || {})
+    .filter((e) => e.wagerUsd > 0 && store.users[e.userId] && !store.users[e.userId].suspended)
+    .sort((a, b) => b.wagerUsd - a.wagerUsd || a.updatedAt - b.updatedAt);
+
+  const winners: WagerRaceWinner[] = [];
+  let distributed = 0;
+
+  for (let i = 0; i < Math.min(ranked.length, race.prizeSplits.length); i++) {
+    const entry = ranked[i];
+    const user = store.users[entry.userId];
+    if (!user) continue;
+    const pct = race.prizeSplits[i] || 0;
+    const rewardUsdt = roundCrypto('USDT', (race.prizePoolUsdt * pct) / 100);
+    if (rewardUsdt <= 0) continue;
+
+    if (race.walletType === 'bonus') {
+      user.bonusBalanceUsdt = roundCrypto('USDT', (user.bonusBalanceUsdt || 0) + rewardUsdt);
+      if (race.wagerMultiplier > 0) {
+        addWalletWagerRequirement(user, 'bonus', rewardUsdt * race.wagerMultiplier);
+      }
+    } else {
+      user.balances.USDT = roundCrypto('USDT', (user.balances.USDT || 0) + rewardUsdt);
+    }
+
+    const tx = recordTransaction(
+      user.id,
+      'airdrop',
+      'USDT',
+      rewardUsdt,
+      `Wager Race #${i + 1} (${race.title}) -> ${race.walletType === 'bonus' ? `Bonus Wallet (${race.wagerMultiplier}x wager)` : 'Main Wallet (0x wager)'}`,
+      { walletType: race.walletType, status: 'approved' }
+    );
+    void upsertUserDb(user).catch((err) => console.error('[DB] race winner user failed:', err));
+    void upsertTransactionDb(tx).catch((err) => console.error('[DB] race winner tx failed:', err));
+
+    notifyUserWalletUpdated(user.id);
+    notifyUserTransactionEvent(user.id, {
+      id: `notif_${crypto.randomUUID().slice(0, 12)}`,
+      txId: tx.id,
+      type: 'tip',
+      status: 'approved',
+      amount: rewardUsdt,
+      message: `Wager Race Rank #${i + 1} in "${race.title}"! +${rewardUsdt.toFixed(2)} USDT credited to your ${race.walletType === 'bonus' ? 'Bonus' : 'Main'} Wallet.`,
+      createdAt: now,
+    });
+
+    winners.push({
+      rank: i + 1,
+      userId: user.id,
+      username: user.username,
+      avatarUrl: user.avatarUrl,
+      wagerUsd: Number(entry.wagerUsd.toFixed(2)),
+      sharePercent: pct,
+      rewardUsdt,
+      walletType: race.walletType,
+      paidAt: now,
+    });
+    distributed += rewardUsdt;
+  }
+
+  race.winners = winners;
+  race.totalDistributedUsdt = Number(distributed.toFixed(4));
+  race.status = 'ENDED';
+  race.endedAt = now;
+
+  const summaryLine =
+    winners.length > 0
+      ? winners.slice(0, 5).map((w) => `#${w.rank} ${w.username}: $${w.rewardUsdt.toFixed(2)}`).join(' · ')
+      : 'No qualifying wagers recorded.';
+
+  broadcastChatMessage({
+    id: `msg-${crypto.randomUUID()}`,
+    userId: 'rainbot',
+    username: 'ADMIN Wager Race',
+    isAdmin: true,
+    type: 'system',
+    text: `Wager Race "${race.title}" finished! Total paid: $${race.totalDistributedUsdt.toFixed(2)} USDT (${summaryLine})`,
+    meta: { wagerRaceId: race.id, winners },
+    createdAt: now,
+  });
+
+  saveNow();
+  if (isDbLoaded()) {
+    void upsertWagerRaceDb(race).catch((err) => console.error('[DB] race settle upsert failed:', err));
+  }
+  broadcastWagerRaces();
+  return race;
+}
+
+export function applyWagerProgression(
+  user: UserRecord,
+  wagerUsd: number,
+  odd: number,
+  now = Date.now()
+): boolean {
+  if (!Number.isFinite(wagerUsd) || wagerUsd <= 0 || !Number.isFinite(odd) || odd <= 0) {
+    return false;
+  }
+
+  let changedPlayer = false;
+  let changedRace = false;
+
+  // 1. Progress individual user Wager Milestones
+  if (Array.isArray(user.wagerMilestones) && user.wagerMilestones.length > 0) {
+    for (const ms of user.wagerMilestones) {
+      if (!ms || ms.status !== 'ACTIVE') continue;
+      if (odd + 1e-9 < ms.minOdd) continue;
+      ms.progressWagerUsd = Number(((ms.progressWagerUsd || 0) + wagerUsd).toFixed(4));
+      changedPlayer = true;
+      if (ms.progressWagerUsd + 1e-9 >= ms.targetWagerUsd) {
+        ms.progressWagerUsd = ms.targetWagerUsd;
+        ms.status = 'COMPLETED';
+        ms.completedAt = now;
+
+        const reward = roundCrypto('USDT', ms.rewardUsdt);
+        if (reward > 0) {
+          if (ms.walletType === 'bonus') {
+            user.bonusBalanceUsdt = roundCrypto('USDT', (user.bonusBalanceUsdt || 0) + reward);
+            if (ms.wagerMultiplier > 0) {
+              addWalletWagerRequirement(user, 'bonus', reward * ms.wagerMultiplier);
+            }
+          } else {
+            user.balances.USDT = roundCrypto('USDT', (user.balances.USDT || 0) + reward);
+          }
+
+          const tx = recordTransaction(
+            user.id,
+            'airdrop',
+            'USDT',
+            reward,
+            `Wager Milestone Completed: "${ms.title}" -> +${reward.toFixed(2)} USDT to ${ms.walletType === 'bonus' ? `Bonus Wallet (${ms.wagerMultiplier}x)` : 'Main Wallet'}`,
+            { walletType: ms.walletType, status: 'approved' }
+          );
+          void upsertTransactionDb(tx).catch((err) => console.error('[DB] milestone tx failed:', err));
+          notifyUserWalletUpdated(user.id);
+          notifyUserTransactionEvent(user.id, {
+            id: `notif_${crypto.randomUUID().slice(0, 12)}`,
+            txId: tx.id,
+            type: 'tip',
+            status: 'approved',
+            amount: reward,
+            message: `Milestone "${ms.title}" reached! +${reward.toFixed(2)} USDT credited to your ${ms.walletType === 'bonus' ? 'Bonus' : 'Main'} Wallet.`,
+            createdAt: now,
+          });
+        }
+      }
+    }
+  }
+
+  // 2. Progress any LIVE Wager Races
+  const updatedRaces: WagerRaceRecord[] = [];
+  if (Array.isArray(store.wagerRaces)) {
+    for (const race of store.wagerRaces) {
+      if (!race || race.status !== 'LIVE' || now > race.endsAt) continue;
+      if (odd + 1e-9 < race.minOdd) continue;
+      if (!race.entries) race.entries = {};
+      const prev = race.entries[user.id];
+      race.entries[user.id] = {
+        userId: user.id,
+        username: user.username,
+        avatarUrl: user.avatarUrl,
+        wagerUsd: Number((((prev?.wagerUsd || 0) + wagerUsd)).toFixed(4)),
+        updatedAt: now,
+      };
+      changedRace = true;
+      updatedRaces.push(race);
+    }
+  }
+
+  if (changedPlayer && isDbLoaded()) {
+    void upsertUserDb(user).catch((err) => console.error('[DB] milestone user failed:', err));
+    notifyUserWalletUpdated(user.id);
+  }
+  if (changedRace) {
+    saveNow();
+    if (isDbLoaded()) {
+      for (const r of updatedRaces) {
+        void upsertWagerRaceDb(r).catch((err) => console.error('[DB] race progress failed:', err));
+      }
+    }
+    broadcastWagerRaces();
+  }
+  return changedPlayer || changedRace;
 }
 
 let schedulerStarted = false;
@@ -1627,21 +2004,29 @@ let nextBotChatAt = Date.now() + 6_000;
 const botRoundSchedule = new Map<string, number>();
 const wagerBotRoundSchedule = new Map<string, number>();
 
+let seededInitialBotChat = false;
+
 export function startRainScheduler() {
   if (schedulerStarted) return;
   schedulerStarted = true;
 
-  // Seed initial lively conversation among bots on cold start
-  const initialBots = Object.values(store.bots || {}).filter((b) => b.chatEnabled);
-  if (store.chatMessages.length <= 2 && initialBots.length >= 4) {
-    const picked = [...initialBots].sort(() => Math.random() - 0.5).slice(0, 4);
-    for (const bot of picked) {
-      postBotChatMessage(bot);
-    }
-  }
-
   setInterval(() => {
+    if (!isDbLoaded()) return;
+
     const now = Date.now();
+    const botsEnabled = store.rainConfig.siteSettings?.botsEnabled !== false;
+
+    if (!seededInitialBotChat) {
+      seededInitialBotChat = true;
+      const initialBots = Object.values(store.bots || {}).filter((b) => b.chatEnabled);
+      if (botsEnabled && store.chatMessages.length <= 2 && initialBots.length >= 4) {
+        const picked = [...initialBots].sort(() => Math.random() - 0.5).slice(0, 4);
+        for (const bot of picked) {
+          postBotChatMessage(bot);
+        }
+      }
+    }
+
     const round = store.currentRainRound;
     if (round && round.status === 'LIVE' && now >= round.endsAt) {
       closeRainRound();
@@ -1679,7 +2064,14 @@ export function startRainScheduler() {
       }
     }
 
-    const bots = Object.values(store.bots || {});
+    // Wager Races auto-settlement at timer end
+    for (const race of store.wagerRaces || []) {
+      if (race.status === 'LIVE' && now >= race.endsAt) {
+        settleWagerRace(race.id, false);
+      }
+    }
+
+    const bots = botsEnabled ? Object.values(store.bots || {}) : [];
     if (bots.length > 0) {
       // Auto-join 10-15 bots for Balance Rain as soon as the join window opens
       const liveRound = store.currentRainRound;
@@ -1759,6 +2151,9 @@ export function startRainScheduler() {
         }
         if (wagerBotsJoinedAny) {
           saveNow();
+          void upsertRainRoundDb(liveWager).catch((err) =>
+            console.error('[DB] wager bot join upsert failed:', err)
+          );
           broadcastRainState();
         }
       }

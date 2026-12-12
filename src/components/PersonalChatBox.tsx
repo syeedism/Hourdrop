@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { MessageSquare, Minimize2, Send, Shield, X } from 'lucide-react';
+import { ExternalLink, Headphones, MessageSquare, Minimize2, Send, Shield, X } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import type { ClientUser, SupportMessage } from '../types';
 
 interface PersonalChatBoxProps {
   user: ClientUser | null;
   latestSupportMessage: SupportMessage | null;
+  liveSupportUrl?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onUnreadChange?: (count: number) => void;
@@ -15,6 +16,7 @@ interface PersonalChatBoxProps {
 export function PersonalChatBox({
   user,
   latestSupportMessage,
+  liveSupportUrl = 'https://t.me/Hourdrop',
   open,
   onOpenChange,
   onUnreadChange,
@@ -124,39 +126,50 @@ export function PersonalChatBox({
         <button
           type="button"
           onClick={() => onOpenChange(true)}
-          className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-50 dark:bg-[#131722] dark:hover:bg-[#1A202E] border border-amber-300 dark:border-amber-500/45 shadow-xl dark:shadow-2xl text-xs font-semibold text-slate-900 dark:text-white cursor-pointer transition-colors"
+          className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-50 dark:bg-[#0B0E16] dark:hover:bg-[#121622] border border-yellow-500/50 dark:border-yellow-400/45 shadow-xl dark:shadow-2xl text-xs font-semibold text-slate-900 dark:text-white cursor-pointer transition-colors"
         >
-          <span className="w-6 h-6 rounded-lg bg-amber-500/15 dark:bg-amber-500/20 text-amber-700 dark:text-amber-400 flex items-center justify-center shrink-0">
+          <span className="w-6 h-6 rounded-lg bg-yellow-400/15 dark:bg-yellow-400/20 text-yellow-700 dark:text-yellow-400 flex items-center justify-center shrink-0">
             <MessageSquare className="w-3.5 h-3.5" />
           </span>
           <span>Personal Admin Chat</span>
           {unreadCount > 0 && (
-            <span className="min-w-[18px] h-[18px] px-1 rounded bg-amber-500 text-slate-950 font-mono text-[10px] font-bold flex items-center justify-center">
+            <span className="min-w-[18px] h-[18px] px-1 rounded bg-red-600 text-white font-mono text-[10px] font-bold flex items-center justify-center">
               {unreadCount > 9 ? '9+' : unreadCount}
             </span>
           )}
         </button>
       ) : (
-        <div className="w-[330px] sm:w-[360px] h-[420px] bg-white dark:bg-[#131722] border border-amber-300 dark:border-amber-500/45 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
-          <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800/80 bg-slate-50 dark:bg-[#0B0E14] flex items-center justify-between gap-2 shrink-0">
+        <div className="w-[330px] sm:w-[360px] h-[420px] bg-white dark:bg-[#0B0E16] border border-yellow-500/45 dark:border-yellow-400/45 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#06070A] flex items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-2 min-w-0">
-              <div className="w-7 h-7 rounded-lg bg-amber-500/15 dark:bg-amber-500/20 border border-amber-300 dark:border-amber-500/40 text-amber-700 dark:text-amber-400 flex items-center justify-center shrink-0">
+              <div className="w-7 h-7 rounded-lg bg-yellow-400/15 dark:bg-yellow-400/20 border border-yellow-400/40 text-yellow-700 dark:text-yellow-400 flex items-center justify-center shrink-0">
                 <Shield className="w-3.5 h-3.5" />
               </div>
               <div className="min-w-0">
                 <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
                   Personal Box · @{user.username}
                 </div>
-                <div className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400">
+                <div className="text-[10px] font-mono text-blue-600 dark:text-blue-400">
                   Direct 1-on-1 with ADMIN
                 </div>
               </div>
             </div>
             <div className="flex items-center gap-1 shrink-0">
+              <a
+                href={liveSupportUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Open Telegram Live Support (t.me/Hourdrop)"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-[10px] font-semibold text-sky-700 dark:text-sky-300 transition-colors"
+              >
+                <Headphones className="w-3 h-3" />
+                <span>Live Support</span>
+                <ExternalLink className="w-2.5 h-2.5" />
+              </a>
               <button
                 type="button"
                 onClick={() => onOpenChange(false)}
-                className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-[#1A202E] cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-white/[0.06] cursor-pointer"
                 title="Minimize personal chat"
                 aria-label="Minimize personal chat"
               >
@@ -165,7 +178,7 @@ export function PersonalChatBox({
               <button
                 type="button"
                 onClick={() => onOpenChange(false)}
-                className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-[#1A202E] cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-white/[0.06] cursor-pointer"
                 title="Close personal chat"
                 aria-label="Close personal chat"
               >
@@ -174,7 +187,7 @@ export function PersonalChatBox({
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5 bg-slate-50/70 dark:bg-[#0B0E14]/40">
+          <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5 bg-slate-50/70 dark:bg-[#06070A]/60">
             {messages.length === 0 ? (
               <div className="text-center text-xs text-slate-500 dark:text-slate-400 py-10 px-4 leading-relaxed">
                 This is your private 1-on-1 inbox. Messages sent directly by ADMIN appear here in real time, and you can reply anytime.
@@ -190,14 +203,14 @@ export function PersonalChatBox({
                     <div
                       className={`max-w-[86%] px-3 py-2 rounded-xl text-xs leading-relaxed border ${
                         isAdminMsg
-                          ? 'bg-amber-50 dark:bg-amber-500/15 border-amber-300 dark:border-amber-500/40 text-slate-800 dark:text-slate-100'
-                          : 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-300 dark:border-emerald-500/35 text-slate-800 dark:text-slate-100'
+                          ? 'bg-red-50 dark:bg-red-500/12 border-red-300 dark:border-red-500/35 text-slate-800 dark:text-slate-100'
+                          : 'bg-blue-50 dark:bg-blue-600/15 border-blue-300 dark:border-blue-500/35 text-slate-800 dark:text-slate-100'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2 mb-0.5">
                         <span
                           className={`text-[10px] font-mono font-semibold ${
-                            isAdminMsg ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-300'
+                            isAdminMsg ? 'text-red-700 dark:text-red-400' : 'text-blue-700 dark:text-blue-300'
                           }`}
                         >
                           {isAdminMsg ? 'ADMIN' : user.username}
@@ -220,9 +233,9 @@ export function PersonalChatBox({
 
           <form
             onSubmit={handleSend}
-            className="p-3 border-t border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#131722] shrink-0 space-y-1.5"
+            className="p-3 border-t border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0B0E16] shrink-0 space-y-1.5"
           >
-            {error && <p className="text-[11px] text-rose-600 dark:text-rose-400">{error}</p>}
+            {error && <p className="text-[11px] text-red-600 dark:text-red-400">{error}</p>}
             <div className="flex items-center gap-2">
               <input
                 type="text"
@@ -230,12 +243,12 @@ export function PersonalChatBox({
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 placeholder="Write a personal message to Admin..."
-                className="flex-1 bg-slate-50 dark:bg-[#0B0E14] border border-slate-300 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-amber-500"
+                className="flex-1 bg-slate-50 dark:bg-[#06070A] border border-slate-300 dark:border-white/[0.08] rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-yellow-400"
               />
               <button
                 type="submit"
                 disabled={sending || !input.trim()}
-                className="p-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 disabled:opacity-40 cursor-pointer shrink-0"
+                className="p-2 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 disabled:opacity-40 cursor-pointer shrink-0"
                 aria-label="Send personal message"
               >
                 <Send className="w-4 h-4" />

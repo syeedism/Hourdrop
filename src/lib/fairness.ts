@@ -62,6 +62,7 @@ export async function verifyBetInBrowser(params: {
   nonce: number;
   minesCount?: number;
   towerDifficulty?: 'easy' | 'medium' | 'hard';
+  houseEdge?: number;
 }) {
   const computedHash = await sha256HexClient(params.serverSeed);
   const hashMatches = computedHash.toLowerCase() === params.serverSeedHash.toLowerCase();
@@ -118,15 +119,32 @@ export async function verifyBetInBrowser(params: {
       params.game
     );
     computedOutcome = `Top 8 cards: ${shuffled.slice(0, 8).join(', ')}`;
-  } else if (params.game === 'limbo') {
+  } else if (params.game === 'limbo' || params.game === 'crash' || params.game === 'slide') {
     const bytes = await hmacSha256Bytes(
       params.serverSeed,
       `${params.clientSeed}:${params.nonce}:0`
     );
     const floatVal = readUInt32BE(bytes, 0) / 0x100000000;
-    const rawCrash = 0.99 / Math.max(1e-9, 1 - floatVal);
+    const edge = Math.min(25, Math.max(0.1, Number(params.houseEdge ?? 1) || 1));
+    const rtp = (100 - edge) / 100;
+    const rawCrash = rtp / Math.max(1e-9, 1 - floatVal);
     const crashMultiplier = Math.min(1_000_000, Math.max(1, Math.floor(rawCrash * 100) / 100));
-    computedOutcome = `Limbo Multiplier: ${crashMultiplier.toFixed(2)}x`;
+    const label =
+      params.game === 'crash'
+        ? 'Crash Point'
+        : params.game === 'slide'
+          ? 'Slide Multiplier'
+          : 'Limbo Multiplier';
+    computedOutcome = `${label}: ${crashMultiplier.toFixed(2)}x (${edge.toFixed(2)}% edge)`;
+  } else if (params.game === 'color_game') {
+    const bytes = await hmacSha256Bytes(
+      params.serverSeed,
+      `${params.clientSeed}:${params.nonce}:0`
+    );
+    const floatVal = readUInt32BE(bytes, 0) / 0x100000000;
+    const roll = Math.floor(floatVal * 100);
+    const outcome = roll < 45 ? 'RED' : roll < 90 ? 'GREEN' : 'VIOLET';
+    computedOutcome = `Color Roll: #${roll.toString().padStart(2, '0')} (${outcome})`;
   } else if (params.game === 'keno') {
     const pool = Array.from({ length: 40 }, (_, i) => i + 1);
     const shuffled = await fairShuffleClient(

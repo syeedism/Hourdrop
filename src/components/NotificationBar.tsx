@@ -45,21 +45,21 @@ export function NotificationBar({
   const latestUser = unreadUser[0];
 
   return (
-    <div className="border-b border-slate-200 dark:border-slate-800/90 bg-white dark:bg-[#131722]">
+    <div className="border-b border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#090B11]">
       <div className="max-w-[1640px] mx-auto px-4 sm:px-6 py-2 flex flex-col gap-2">
         {isAdmin && latestAdmin && (
-          <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2 rounded-lg bg-amber-50 dark:bg-amber-500/12 border border-amber-300 dark:border-amber-500/40 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2 rounded-lg bg-red-50 dark:bg-red-500/12 border border-red-300 dark:border-red-500/40 text-xs">
             <div className="flex items-center gap-2.5 min-w-0">
-              <span className="p-1.5 rounded-md bg-amber-500/15 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 shrink-0">
+              <span className="p-1.5 rounded-md bg-red-500/15 dark:bg-red-500/20 text-red-700 dark:text-red-400 shrink-0">
                 <Bell className="w-3.5 h-3.5" />
               </span>
               <div className="min-w-0">
-                <span className="font-semibold text-amber-700 dark:text-amber-300 uppercase font-mono text-[11px] mr-2">
+                <span className="font-semibold text-red-700 dark:text-red-400 uppercase font-mono text-[11px] mr-2">
                   Admin Alert · {unreadAdmin.length} New Request{unreadAdmin.length > 1 ? 's' : ''}
                 </span>
                 <span className="text-slate-700 dark:text-slate-100">
                   <span className="font-semibold text-slate-900 dark:text-white">{latestAdmin.username}</span> requested a{' '}
-                  <span className="font-mono font-semibold text-amber-700 dark:text-amber-300">
+                  <span className="font-mono font-semibold text-yellow-700 dark:text-yellow-300">
                     {formatCryptoAmount(latestAdmin.amount)} USDT
                   </span>{' '}
                   {latestAdmin.type}
@@ -74,7 +74,7 @@ export function NotificationBar({
                   onDismissAdminAlert(latestAdmin.id);
                   onGoToAdmin();
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-[11px] cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-bold text-[11px] cursor-pointer"
               >
                 <span>Review Request</span>
                 <ArrowRight className="w-3 h-3" />
@@ -95,22 +95,22 @@ export function NotificationBar({
           <div
             className={`flex flex-wrap items-center justify-between gap-3 px-3.5 py-2 rounded-lg border text-xs ${
               latestUser.status === 'approved'
-                ? 'bg-emerald-50 dark:bg-emerald-500/12 border-emerald-300 dark:border-emerald-500/40'
+                ? 'bg-blue-50 dark:bg-blue-600/12 border-blue-300 dark:border-blue-500/40'
                 : latestUser.status === 'rejected'
-                ? 'bg-rose-50 dark:bg-rose-500/12 border-rose-300 dark:border-rose-500/40'
-                : 'bg-amber-50 dark:bg-amber-500/10 border-amber-300 dark:border-amber-500/35'
+                ? 'bg-red-50 dark:bg-red-500/12 border-red-300 dark:border-red-500/40'
+                : 'bg-yellow-50 dark:bg-yellow-400/10 border-yellow-300 dark:border-yellow-400/35'
             }`}
           >
             <div className="flex items-center gap-2.5 min-w-0">
               <span
                 className={`p-1.5 rounded-md shrink-0 ${
                   latestUser.type === 'tip'
-                    ? 'bg-emerald-500/15 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                    ? 'bg-yellow-400/15 dark:bg-yellow-400/20 text-yellow-700 dark:text-yellow-300'
                     : latestUser.status === 'approved'
-                    ? 'bg-emerald-500/15 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400'
+                    ? 'bg-blue-500/15 dark:bg-blue-500/20 text-blue-600 dark:text-blue-400'
                     : latestUser.status === 'rejected'
-                    ? 'bg-rose-500/15 dark:bg-rose-500/20 text-rose-600 dark:text-rose-400'
-                    : 'bg-amber-500/15 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                    ? 'bg-red-500/15 dark:bg-red-500/20 text-red-600 dark:text-red-400'
+                    : 'bg-yellow-400/15 dark:bg-yellow-400/20 text-yellow-700 dark:text-yellow-300'
                 }`}
               >
                 {latestUser.type === 'tip' ? (
@@ -139,7 +139,7 @@ export function NotificationBar({
                   onDismissUserNotification(latestUser.id);
                   onGoToWallet();
                 }}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white hover:bg-slate-100 dark:bg-[#0B0E14] dark:hover:bg-[#1A202E] border border-slate-300 dark:border-slate-700 text-[11px] font-medium text-emerald-700 dark:text-emerald-400 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white hover:bg-slate-100 dark:bg-[#06070A] dark:hover:bg-[#121622] border border-slate-300 dark:border-white/[0.1] text-[11px] font-medium text-blue-700 dark:text-blue-400 cursor-pointer"
               >
                 <span>Open Wallet</span>
                 <ArrowRight className="w-3 h-3" />
@@ -188,35 +188,35 @@ export function NotificationBell({
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="relative p-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#131722] dark:hover:bg-[#1A202E] border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+        className="relative p-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#0B0E16] dark:hover:bg-[#121622] border border-slate-200 dark:border-white/[0.08] text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
         aria-label="Notifications"
         title="Transaction notifications"
       >
         <Bell className="w-4 h-4" />
         {unreadCount > 0 && (
-          <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded bg-amber-500 text-slate-950 font-mono text-[10px] font-bold flex items-center justify-center">
+          <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded bg-red-600 text-white font-mono text-[10px] font-bold flex items-center justify-center">
             {unreadCount > 9 ? '9+' : unreadCount}
           </span>
         )}
       </button>
 
       {open && (
-        <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white dark:bg-[#131722] border border-slate-200 dark:border-slate-700/90 rounded-xl shadow-2xl z-50 overflow-hidden">
-          <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white dark:bg-[#0B0E16] border border-slate-200 dark:border-white/[0.1] rounded-xl shadow-2xl z-50 overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-200 dark:border-white/[0.08] flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-900 dark:text-white">Notifications Center</span>
             <button
               type="button"
               onClick={() => {
                 onMarkAllRead();
               }}
-              className="inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+              className="inline-flex items-center gap-1 text-[11px] text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
             >
               <CheckCheck className="w-3.5 h-3.5" />
               Mark all read
             </button>
           </div>
 
-          <div className="max-h-80 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800/70">
+          <div className="max-h-80 overflow-y-auto divide-y divide-slate-200 dark:divide-white/[0.06]">
             {isAdmin &&
               adminAlerts.map((a) => (
                 <button
@@ -226,13 +226,13 @@ export function NotificationBell({
                     setOpen(false);
                     onGoToAdmin();
                   }}
-                  className={`w-full text-left px-4 py-3 hover:bg-slate-50 dark:hover:bg-[#1A202E]/70 transition-colors flex items-start gap-2.5 cursor-pointer ${
-                    !a.read ? 'bg-amber-50/80 dark:bg-amber-500/8' : ''
+                  className={`w-full text-left px-4 py-3 hover:bg-slate-50 dark:hover:bg-white/[0.04] transition-colors flex items-start gap-2.5 cursor-pointer ${
+                    !a.read ? 'bg-red-50/80 dark:bg-red-500/10' : ''
                   }`}
                 >
-                  <ShieldAlert className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <ShieldAlert className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
                   <div className="min-w-0 flex-1 text-xs">
-                    <div className="font-semibold text-amber-700 dark:text-amber-300">
+                    <div className="font-semibold text-red-700 dark:text-red-400">
                       New {a.type} request from {a.username}
                     </div>
                     <div className="text-slate-700 dark:text-slate-300 mt-0.5 font-mono">
@@ -253,18 +253,18 @@ export function NotificationBell({
                   setOpen(false);
                   onGoToWallet();
                 }}
-                className={`w-full text-left px-4 py-3 hover:bg-slate-50 dark:hover:bg-[#1A202E]/70 transition-colors flex items-start gap-2.5 cursor-pointer ${
-                  !n.read ? 'bg-emerald-50/70 dark:bg-emerald-500/5' : ''
+                className={`w-full text-left px-4 py-3 hover:bg-slate-50 dark:hover:bg-white/[0.04] transition-colors flex items-start gap-2.5 cursor-pointer ${
+                  !n.read ? 'bg-blue-50/70 dark:bg-blue-600/10' : ''
                 }`}
               >
                 {n.type === 'tip' ? (
-                  <Gift className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                  <Gift className="w-4 h-4 text-yellow-600 dark:text-yellow-400 shrink-0 mt-0.5" />
                 ) : n.status === 'approved' ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                  <CheckCircle2 className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
                 ) : n.status === 'rejected' ? (
-                  <XCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                  <XCircle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
                 ) : (
-                  <Clock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <Clock className="w-4 h-4 text-yellow-600 dark:text-yellow-400 shrink-0 mt-0.5" />
                 )}
                 <div className="min-w-0 flex-1 text-xs">
                   <div className="text-slate-800 dark:text-slate-100 leading-snug">{n.message}</div>

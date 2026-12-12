@@ -17,11 +17,11 @@ const SIZE_CLASSES: Record<NonNullable<PlayerAvatarProps['size']>, string> = {
 };
 
 const PALETTE = [
-  'bg-emerald-500/15 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/35 dark:border-emerald-500/40',
-  'bg-amber-500/15 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-500/35 dark:border-amber-500/40',
-  'bg-sky-500/15 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 border-sky-500/35 dark:border-sky-500/40',
-  'bg-teal-500/15 dark:bg-teal-500/20 text-teal-700 dark:text-teal-300 border-teal-500/35 dark:border-teal-500/40',
-  'bg-indigo-500/15 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border-indigo-500/35 dark:border-indigo-500/40',
+  'bg-blue-500/15 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300 border-blue-500/35 dark:border-blue-500/40',
+  'bg-yellow-400/15 dark:bg-yellow-400/20 text-yellow-700 dark:text-yellow-300 border-yellow-400/35 dark:border-yellow-400/40',
+  'bg-red-500/15 dark:bg-red-500/20 text-red-700 dark:text-red-300 border-red-500/35 dark:border-red-500/40',
+  'bg-blue-600/15 dark:bg-blue-600/20 text-blue-700 dark:text-blue-300 border-blue-600/35 dark:border-blue-600/40',
+  'bg-yellow-500/15 dark:bg-yellow-500/20 text-yellow-700 dark:text-yellow-300 border-yellow-500/35 dark:border-yellow-500/40',
 ];
 
 function getInitial(name: string): string {
@@ -31,7 +31,7 @@ function getInitial(name: string): string {
 
 function getToneClass(name: string, isAdmin?: boolean): string {
   if (isAdmin) {
-    return 'bg-amber-500/15 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-500/45 dark:border-amber-500/50';
+    return 'bg-yellow-400/15 dark:bg-yellow-400/20 text-yellow-700 dark:text-yellow-300 border-yellow-400/45 dark:border-yellow-400/50';
   }
   let hash = 0;
   for (let i = 0; i < name.length; i++) {
@@ -63,8 +63,8 @@ export function PlayerAvatar({
         referrerPolicy="no-referrer"
         onError={() => setImgFailed(true)}
         className={`${sizeClass} rounded-full object-cover border ${
-          isAdmin ? 'border-amber-500/60' : 'border-slate-300 dark:border-slate-700/80'
-        } bg-slate-100 dark:bg-[#0B0E14] shrink-0 ${className}`}
+          isAdmin ? 'border-yellow-400/60' : 'border-slate-300 dark:border-white/[0.15]'
+        } bg-slate-100 dark:bg-[#06070A] shrink-0 ${className}`}
       />
     );
   }

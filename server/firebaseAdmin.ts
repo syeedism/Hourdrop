@@ -1,22 +1,11 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { getApps, getApp, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
+import firebaseConfig from '../firebase-applet-config.json' with { type: 'json' };
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const configPath = path.resolve(__dirname, '..', 'firebase-applet-config.json');
-
-let projectId = '';
-try {
-  const raw = fs.readFileSync(configPath, 'utf8');
-  const parsed = JSON.parse(raw) as { projectId?: string };
-  if (parsed.projectId && parsed.projectId !== 'remixed-project-id') {
-    projectId = parsed.projectId;
-  }
-} catch {
-  // Handled gracefully if config file is missing during initial check
-}
+const projectId =
+  firebaseConfig.projectId && firebaseConfig.projectId !== 'remixed-project-id'
+    ? firebaseConfig.projectId
+    : '';
 
 function getFirebaseAdminApp() {
   if (!projectId) {
@@ -24,6 +13,8 @@ function getFirebaseAdminApp() {
   }
   return getApps().length > 0 ? getApp() : initializeApp({ projectId });
 }
+
+export const adminAuth = projectId ? getAuth(getFirebaseAdminApp()) : null;
 
 export async function verifyFirebaseGoogleToken(idToken: string) {
   const app = getFirebaseAdminApp();
