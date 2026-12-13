@@ -48,7 +48,6 @@ export const ALL_GAME_TYPES: GameType[] = [
   'crash',
   'slide',
   'color_game',
-  'slots',
 ];
 
 export const DEFAULT_GAME_HOUSE_EDGES: Record<GameType, number> = {
@@ -62,7 +61,6 @@ export const DEFAULT_GAME_HOUSE_EDGES: Record<GameType, number> = {
   crash: 1,
   slide: 1,
   color_game: 1,
-  slots: 1,
 };
 
 export function sanitizeGameHouseEdges(
@@ -1157,66 +1155,6 @@ export function sanitizeUserForClient(user: UserRecord) {
           nonce: user.activeBlackjack.nonce,
         }
       : null,
-    activeSlots: {
-      scarabMeter: user.activeSlots?.scarabMeter ?? 2,
-      scarabMeterMax: 6,
-      freeSpinsRemaining: user.activeSlots?.freeSpinsRemaining ?? 0,
-      freeSpinsTotal: user.activeSlots?.freeSpinsTotal ?? 0,
-      freeSpinMultiplier: user.activeSlots?.freeSpinMultiplier ?? 1,
-      freeSpinsWinTotal: user.activeSlots?.freeSpinsWinTotal ?? 0,
-      freeSpinBetAmount: user.activeSlots?.freeSpinBetAmount ?? 1,
-      freeSpinWalletType: user.activeSlots?.freeSpinWalletType ?? 'main',
-      jackpotMultipliers: user.activeSlots?.jackpotMultipliers ?? {
-        MINI: 8,
-        MINOR: 22,
-        MAJOR: 85,
-        GRAND: 250,
-      },
-      canopicBonus: user.activeSlots?.canopicBonus
-        ? {
-            active: user.activeSlots.canopicBonus.active,
-            completed: user.activeSlots.canopicBonus.completed,
-            jars: user.activeSlots.canopicBonus.jars.map((jar) =>
-              jar.opened || user.activeSlots!.canopicBonus!.completed
-                ? {
-                    index: jar.index,
-                    opened: jar.opened,
-                    rewardType: jar.rewardType,
-                    value: jar.value,
-                    label: jar.label,
-                  }
-                : {
-                    index: jar.index,
-                    opened: false,
-                  }
-            ),
-            collectedCoins: user.activeSlots.canopicBonus.collectedCoins,
-            multiplier: user.activeSlots.canopicBonus.multiplier,
-            extraFreeSpins: user.activeSlots.canopicBonus.extraFreeSpins,
-            hasScarabKey: user.activeSlots.canopicBonus.hasScarabKey,
-            picksRemaining: user.activeSlots.canopicBonus.picksRemaining,
-            totalAwarded: user.activeSlots.canopicBonus.totalAwarded,
-            baseBet: user.activeSlots.canopicBonus.baseBet,
-            walletType: user.activeSlots.canopicBonus.walletType,
-          }
-        : null,
-      wheelOfRa: user.activeSlots?.wheelOfRa
-        ? {
-            active: user.activeSlots.wheelOfRa.active,
-            spun: user.activeSlots.wheelOfRa.spun,
-            completed: user.activeSlots.wheelOfRa.completed,
-            winningSegmentIndex: user.activeSlots.wheelOfRa.winningSegmentIndex,
-            awardedAmount: user.activeSlots.wheelOfRa.awardedAmount,
-            awardedTier: user.activeSlots.wheelOfRa.awardedTier,
-            baseBet: user.activeSlots.wheelOfRa.baseBet,
-            walletType: user.activeSlots.wheelOfRa.walletType,
-          }
-        : null,
-      totalSpins: user.activeSlots?.totalSpins ?? 0,
-      totalWagered: user.activeSlots?.totalWagered ?? 0,
-      totalWon: user.activeSlots?.totalWon ?? 0,
-      biggestWin: user.activeSlots?.biggestWin ?? 0,
-    },
     createdAt: user.createdAt,
   };
 }

@@ -11,8 +11,7 @@ export type GameType =
   | 'keno'
   | 'crash'
   | 'slide'
-  | 'color_game'
-  | 'slots';
+  | 'color_game';
 export type ColorGameChoice = 'red' | 'green' | 'violet';
 export type GameHouseEdges = Partial<Record<GameType, number>>;
 export type KenoRisk = 'low' | 'medium' | 'high';
@@ -134,55 +133,6 @@ export interface ClientUser {
     clientSeed: string;
     nonce: number;
   } | null;
-  activeSlots?: {
-    scarabMeter: number;
-    scarabMeterMax: number;
-    freeSpinsRemaining: number;
-    freeSpinsTotal: number;
-    freeSpinMultiplier: number;
-    freeSpinsWinTotal: number;
-    freeSpinBetAmount: number;
-    freeSpinWalletType: WalletType;
-    jackpotMultipliers: {
-      MINI: number;
-      MINOR: number;
-      MAJOR: number;
-      GRAND: number;
-    };
-    canopicBonus: {
-      active: boolean;
-      completed: boolean;
-      jars: {
-        index: number;
-        opened: boolean;
-        rewardType?: 'COINS' | 'MULTIPLIER' | 'FREE_SPINS' | 'SCARAB_KEY' | 'MUMMY_SEAL';
-        value?: number;
-        label?: string;
-      }[];
-      collectedCoins: number;
-      multiplier: number;
-      extraFreeSpins: number;
-      hasScarabKey: boolean;
-      picksRemaining: number;
-      totalAwarded: number;
-      baseBet: number;
-      walletType: WalletType;
-    } | null;
-    wheelOfRa: {
-      active: boolean;
-      spun: boolean;
-      completed: boolean;
-      winningSegmentIndex: number | null;
-      awardedAmount: number;
-      awardedTier: 'MINI' | 'MINOR' | 'MAJOR' | 'GRAND' | null;
-      baseBet: number;
-      walletType: WalletType;
-    } | null;
-    totalSpins: number;
-    totalWagered: number;
-    totalWon: number;
-    biggestWin: number;
-  };
   createdAt: number;
 }
 
