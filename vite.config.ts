@@ -55,12 +55,18 @@ export default defineConfig(() => {
           short_name: 'Valence',
           description:
             'Provably fair crypto gaming, hourly raindrops, multi-currency wallet, 2FA, and live player chat.',
-          theme_color: '#0B0E14',
-          background_color: '#0B0E14',
+          theme_color: '#111113',
+          background_color: '#111113',
           display: 'standalone',
           start_url: '/',
           scope: '/',
           icons: [
+            {
+              src: '/assets/aistudio/1797083378671_bf045f2e.jpg',
+              sizes: '512x512',
+              type: 'image/jpeg',
+              purpose: 'any',
+            },
             {
               src: '/pwa-192x192.png',
               sizes: '192x192',

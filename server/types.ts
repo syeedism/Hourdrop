@@ -14,7 +14,8 @@ export type GameType =
   | 'keno'
   | 'crash'
   | 'slide'
-  | 'color_game';
+  | 'color_game'
+  | 'slots';
 
 export type ColorGameChoice = 'red' | 'green' | 'violet';
 export type GameHouseEdges = Partial<Record<GameType, number>>;
@@ -165,6 +166,74 @@ export interface BlackjackSession {
   createdAt: number;
 }
 
+export type SlotSymbolId =
+  | 'WILD'
+  | 'SCATTER'
+  | 'JACKPOT'
+  | 'EYE'
+  | 'ANKH'
+  | 'PYRAMID'
+  | 'CHALICE';
+
+export type SlotJackpotTier = 'MINI' | 'MINOR' | 'MAJOR' | 'GRAND';
+
+export type SlotCanopicRewardType =
+  | 'COINS'
+  | 'MULTIPLIER'
+  | 'FREE_SPINS'
+  | 'SCARAB_KEY'
+  | 'MUMMY_SEAL';
+
+export interface SlotCanopicJarRecord {
+  index: number;
+  rewardType: SlotCanopicRewardType;
+  value: number;
+  label: string;
+  opened: boolean;
+}
+
+export interface SlotsCanopicBonusSession {
+  active: boolean;
+  completed: boolean;
+  jars: SlotCanopicJarRecord[];
+  collectedCoins: number;
+  multiplier: number;
+  extraFreeSpins: number;
+  hasScarabKey: boolean;
+  picksRemaining: number;
+  totalAwarded: number;
+  baseBet: number;
+  walletType: WalletType;
+}
+
+export interface SlotsWheelOfRaSession {
+  active: boolean;
+  spun: boolean;
+  completed: boolean;
+  winningSegmentIndex: number | null;
+  awardedAmount: number;
+  awardedTier: SlotJackpotTier | null;
+  baseBet: number;
+  walletType: WalletType;
+}
+
+export interface SlotsSession {
+  scarabMeter: number;
+  freeSpinsRemaining: number;
+  freeSpinsTotal: number;
+  freeSpinMultiplier: number;
+  freeSpinsWinTotal: number;
+  freeSpinBetAmount: number;
+  freeSpinWalletType: WalletType;
+  jackpotMultipliers: Record<SlotJackpotTier, number>;
+  canopicBonus: SlotsCanopicBonusSession | null;
+  wheelOfRa: SlotsWheelOfRaSession | null;
+  totalSpins: number;
+  totalWagered: number;
+  totalWon: number;
+  biggestWin: number;
+}
+
 export interface UserRecord {
   id: string;
   username: string;
@@ -198,6 +267,7 @@ export interface UserRecord {
   activeMines?: MinesSession;
   activeTower?: TowerSession;
   activeBlackjack?: BlackjackSession;
+  activeSlots?: SlotsSession;
   theme?: 'dark' | 'light';
   emailPromosEnabled?: boolean;
   createdAt: number;

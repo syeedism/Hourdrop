@@ -10,6 +10,8 @@ interface LimboGameProps {
   user: ClientUser | null;
   rates: RainConfig['rates'];
   houseEdge?: number;
+  walletType?: WalletType;
+  onWalletTypeChange?: (w: WalletType) => void;
   onUserUpdate: (u: ClientUser) => void;
   onBetCompleted: (b: BetRecord) => void;
   onRequireAuth: () => void;
@@ -27,11 +29,15 @@ export function LimboGame({
   user,
   rates,
   houseEdge = 1,
+  walletType: controlledWalletType,
+  onWalletTypeChange,
   onUserUpdate,
   onBetCompleted,
   onRequireAuth,
 }: LimboGameProps) {
-  const [walletType, setWalletType] = useState<WalletType>('main');
+  const [internalWalletType, setInternalWalletType] = useState<WalletType>('main');
+  const walletType = controlledWalletType ?? internalWalletType;
+  const setWalletType = onWalletTypeChange ?? setInternalWalletType;
   const [betAmount, setBetAmount] = useState('10.0000');
   const [targetInput, setTargetInput] = useState('2.00');
   const [loading, setLoading] = useState(false);
@@ -151,7 +157,7 @@ export function LimboGame({
     <div className="flex flex-col gap-3.5">
       {/* Top Game Display Arena */}
       <div
-        className={`rounded-2xl border border-slate-200 dark:border-white/[0.08] p-4 sm:p-6 flex flex-col justify-between gap-5 min-h-[280px] relative overflow-hidden bg-white dark:bg-[#0E1324] ${
+        className={`rounded-2xl border border-slate-200 dark:border-amber-500/[0.14] p-4 sm:p-6 flex flex-col justify-between gap-5 min-h-[280px] relative overflow-hidden bg-white dark:bg-[#18171A] ${
           lastOutcome && !lastOutcome.won ? 'animate-board-shake' : ''
         }`}
       >
@@ -192,7 +198,7 @@ export function LimboGame({
                   className={`px-2 py-0.5 rounded-lg text-[11px] font-mono tabular-nums font-semibold border ${
                     item.won
                       ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-700 dark:text-emerald-300'
-                      : 'bg-slate-100 dark:bg-[#090D1A] border-slate-300 dark:border-white/[0.08] text-slate-600 dark:text-slate-400'
+                      : 'bg-slate-100 dark:bg-[#111113] border-slate-300 dark:border-amber-500/[0.14] text-slate-600 dark:text-slate-400'
                   }`}
                 >
                   {item.crashMultiplier.toFixed(2)}x
@@ -220,7 +226,7 @@ export function LimboGame({
                     ? lastOutcome.won
                       ? 'bg-emerald-500/15 border-emerald-400/60 text-emerald-500 shadow-lg shadow-emerald-500/20'
                       : 'bg-rose-500/15 border-rose-500/50 text-rose-500'
-                    : 'bg-slate-100 dark:bg-[#090D1A] border-slate-200 dark:border-white/[0.08] text-indigo-500'
+                    : 'bg-slate-100 dark:bg-[#111113] border-slate-200 dark:border-amber-500/[0.14] text-indigo-500'
               }`}
             >
               <Rocket className="w-6 h-6" />
@@ -270,7 +276,7 @@ export function LimboGame({
             <span>1.00x</span>
             <span>Target Threshold: {validTarget.toFixed(2)}x</span>
           </div>
-          <div className="h-2.5 rounded-full overflow-hidden bg-slate-200 dark:bg-[#090D1A] border border-slate-300 dark:border-white/[0.08]">
+          <div className="h-2.5 rounded-full overflow-hidden bg-slate-200 dark:bg-[#111113] border border-slate-300 dark:border-amber-500/[0.14]">
             <div
               className={`h-full transition-all duration-300 ${
                 lastOutcome
@@ -286,7 +292,7 @@ export function LimboGame({
       </div>
 
       {/* Bottom Game Control Panel */}
-      <div className="bg-white dark:bg-[#0E1324] border border-slate-200 dark:border-white/[0.08] rounded-2xl p-3.5 sm:p-4">
+      <div className="bg-white dark:bg-[#18171A] border border-slate-200 dark:border-amber-500/[0.14] rounded-2xl p-3.5 sm:p-4">
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_210px] gap-3.5 items-end">
           <BetControls
             user={user}
@@ -314,11 +320,11 @@ export function LimboGame({
                   disabled={loading}
                   value={targetInput}
                   onChange={(e) => setTargetInput(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-[#090D1A] border border-slate-300 dark:border-white/[0.1] rounded-lg px-2.5 py-1.5 text-xs sm:text-sm font-mono tabular-nums font-bold text-slate-900 dark:text-white focus:outline-none focus:border-cyan-500"
+                  className="w-full bg-slate-50 dark:bg-[#111113] border border-slate-300 dark:border-amber-500/[0.16] rounded-lg px-2.5 py-1.5 text-xs sm:text-sm font-mono tabular-nums font-bold text-slate-900 dark:text-white focus:outline-none focus:border-cyan-500"
                 />
               </div>
 
-              <div className="bg-slate-50 dark:bg-[#090D1A] border border-slate-200 dark:border-white/[0.08] rounded-lg px-2.5 py-1.5 flex flex-col justify-center">
+              <div className="bg-slate-50 dark:bg-[#111113] border border-slate-200 dark:border-amber-500/[0.14] rounded-lg px-2.5 py-1.5 flex flex-col justify-center">
                 <div className="flex justify-between text-[10px] text-slate-600 dark:text-slate-400">
                   <span>Chance</span>
                   <span className="font-mono tabular-nums font-semibold text-cyan-600 dark:text-cyan-400">
@@ -344,7 +350,7 @@ export function LimboGame({
                   className={`py-1 text-[11px] font-mono font-semibold rounded-lg border transition-colors cursor-pointer ${
                     Math.abs(validTarget - preset) < 0.005
                       ? 'bg-gradient-to-r from-indigo-600 to-cyan-600 text-white border-cyan-400/50'
-                      : 'bg-slate-50 dark:bg-[#090D1A] border-slate-300 dark:border-white/[0.08] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      : 'bg-slate-50 dark:bg-[#111113] border-slate-300 dark:border-amber-500/[0.14] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   } disabled:opacity-50`}
                 >
                   {preset}x

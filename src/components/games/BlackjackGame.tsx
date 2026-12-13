@@ -10,6 +10,8 @@ interface BlackjackGameProps {
   user: ClientUser | null;
   rates: RainConfig['rates'];
   houseEdge?: number;
+  walletType?: WalletType;
+  onWalletTypeChange?: (w: WalletType) => void;
   onUserUpdate: (u: ClientUser) => void;
   onBetCompleted: (b: BetRecord) => void;
   onRequireAuth: () => void;
@@ -33,11 +35,15 @@ export function BlackjackGame({
   user,
   rates,
   houseEdge = 0.5,
+  walletType: controlledWalletType,
+  onWalletTypeChange,
   onUserUpdate,
   onBetCompleted,
   onRequireAuth,
 }: BlackjackGameProps) {
-  const [walletType, setWalletType] = useState<WalletType>('main');
+  const [internalWalletType, setInternalWalletType] = useState<WalletType>('main');
+  const walletType = controlledWalletType ?? internalWalletType;
+  const setWalletType = onWalletTypeChange ?? setInternalWalletType;
   const [betAmount, setBetAmount] = useState('10.0000');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -55,10 +61,12 @@ export function BlackjackGame({
 
   useEffect(() => {
     if (active) {
-      setWalletType(active.walletType || 'main');
+      if (!controlledWalletType) {
+        setInternalWalletType(active.walletType || 'main');
+      }
       setBetAmount(formatCryptoAmount(active.betAmount, 'USDT'));
     }
-  }, [active?.id]);
+  }, [active?.id, controlledWalletType]);
 
   const handleDeal = async () => {
     if (!user) {
@@ -186,7 +194,7 @@ export function BlackjackGame({
       <div
         className={`relative overflow-hidden rounded-2xl border-2 ${
           playerWon ? 'border-emerald-400/80 shadow-[0_0_32px_-8px_rgba(16,185,129,0.45)]' : 'border-violet-500/40'
-        } bg-[radial-gradient(ellipse_at_center,#102a2e_0%,#0c1729_58%,#070914_100%)] p-3.5 sm:p-5 flex flex-col justify-between min-h-[340px] ${
+        } bg-[radial-gradient(ellipse_at_center,#1b2421_0%,#141416_58%,#0d0d0f_100%)] p-3.5 sm:p-5 flex flex-col justify-between min-h-[340px] ${
           finishedState && !playerWon && !isPush ? 'animate-board-shake' : ''
         }`}
       >
@@ -238,7 +246,7 @@ export function BlackjackGame({
             <span className="text-[11px] uppercase tracking-wider font-bold text-amber-100/90">
               Dealer Hand
             </span>
-            <div className="px-2.5 py-0.5 rounded-lg bg-[#090D1A]/85 border border-violet-400/35 font-mono tabular-nums text-[11px] font-bold text-violet-200 shadow-inner">
+            <div className="px-2.5 py-0.5 rounded-lg bg-[#111113]/85 border border-violet-400/35 font-mono tabular-nums text-[11px] font-bold text-violet-200 shadow-inner">
               {active
                 ? `${active.dealerVisibleCard.value === 11 ? '11' : active.dealerVisibleCard.value} + ?`
                 : finishedState
@@ -247,7 +255,7 @@ export function BlackjackGame({
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-2.5 min-h-[104px] items-center justify-center sm:justify-start bg-[#070b18]/55 border border-violet-300/15 rounded-xl p-2.5 shadow-inner">
+          <div className="flex flex-wrap gap-2.5 min-h-[104px] items-center justify-center sm:justify-start bg-[#111113]/60 border border-violet-300/15 rounded-xl p-2.5 shadow-inner">
             {displayedDealerHand.length === 0 ? (
               <>
                 <CardView hidden animDelayMs={0} />
@@ -329,7 +337,7 @@ export function BlackjackGame({
                   ? 'bg-rose-950/80 border-rose-400/50 text-rose-200'
                   : playerScore === 21
                   ? 'bg-emerald-950/80 border-emerald-300/60 text-emerald-200'
-                  : 'bg-[#090D1A]/85 border-emerald-400/40 text-emerald-200'
+                  : 'bg-[#111113]/85 border-emerald-400/40 text-emerald-200'
               }`}
             >
               {playerScore !== null ? `Total: ${playerScore}` : 'Waiting'}
@@ -340,7 +348,7 @@ export function BlackjackGame({
             className={`flex flex-wrap gap-2.5 min-h-[104px] items-center justify-center sm:justify-start rounded-xl p-2.5 border transition-colors shadow-inner ${
               playerWon
                 ? 'bg-emerald-500/15 border-emerald-300/55'
-                : 'bg-[#070b18]/55 border-emerald-300/20'
+                : 'bg-[#111113]/60 border-emerald-300/20'
             }`}
           >
             {displayedPlayerHand.length === 0 ? (
@@ -362,7 +370,7 @@ export function BlackjackGame({
       </div>
 
       {/* Bottom Game Control Panel */}
-      <div className="bg-white dark:bg-[#0E1324] border border-slate-200 dark:border-indigo-300/[0.12] rounded-2xl p-3.5 sm:p-4 space-y-3">
+      <div className="bg-white dark:bg-[#18171A] border border-slate-200 dark:border-amber-500/[0.14] rounded-2xl p-3.5 sm:p-4 space-y-3">
         {active && (
           <div className="bg-violet-500/10 border border-violet-500/35 rounded-xl px-3.5 py-2 flex items-center justify-between text-xs animate-game-pop">
             <span className="text-violet-600 dark:text-violet-300 font-medium">Active Stake</span>
@@ -376,7 +384,7 @@ export function BlackjackGame({
           <BetControls
             user={user}
             rates={rates}
-            walletType={walletType}
+            walletType={active ? active.walletType || walletType : walletType}
             setWalletType={setWalletType}
             betAmount={betAmount}
             setBetAmount={setBetAmount}
@@ -384,7 +392,7 @@ export function BlackjackGame({
             layout="horizontal"
           />
 
-          <div className="bg-slate-50 dark:bg-[#090D1A] border border-slate-200 dark:border-indigo-300/[0.1] rounded-xl p-2.5 grid grid-cols-3 gap-2 text-[10px] sm:text-[11px] text-center">
+          <div className="bg-slate-50 dark:bg-[#111113] border border-slate-200 dark:border-amber-500/[0.12] rounded-xl p-2.5 grid grid-cols-3 gap-2 text-[10px] sm:text-[11px] text-center">
             <div>
               <span className="block text-slate-500 dark:text-slate-400">Blackjack</span>
               <span className="font-mono tabular-nums text-emerald-600 dark:text-emerald-400 font-semibold">

@@ -126,9 +126,9 @@ export function PersonalChatBox({
         <button
           type="button"
           onClick={() => onOpenChange(true)}
-          className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-50 dark:bg-[#0B0E16] dark:hover:bg-[#121622] border border-yellow-500/50 dark:border-yellow-400/45 shadow-xl dark:shadow-2xl text-xs font-semibold text-slate-900 dark:text-white cursor-pointer transition-colors"
+          className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-white hover:bg-stone-50 dark:bg-[#18171A] dark:hover:bg-[#221F25] border border-amber-500/50 dark:border-amber-400/45 shadow-xl dark:shadow-2xl text-xs font-semibold text-stone-900 dark:text-white cursor-pointer transition-colors"
         >
-          <span className="w-6 h-6 rounded-lg bg-yellow-400/15 dark:bg-yellow-400/20 text-yellow-700 dark:text-yellow-400 flex items-center justify-center shrink-0">
+          <span className="w-6 h-6 rounded-lg bg-amber-400/15 dark:bg-amber-400/20 text-amber-700 dark:text-amber-400 flex items-center justify-center shrink-0">
             <MessageSquare className="w-3.5 h-3.5" />
           </span>
           <span>Personal Admin Chat</span>
@@ -139,17 +139,17 @@ export function PersonalChatBox({
           )}
         </button>
       ) : (
-        <div className="w-[330px] sm:w-[360px] h-[420px] bg-white dark:bg-[#0B0E16] border border-yellow-500/45 dark:border-yellow-400/45 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
-          <div className="px-4 py-3 border-b border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#06070A] flex items-center justify-between gap-2 shrink-0">
+        <div className="w-[330px] sm:w-[360px] h-[420px] bg-white dark:bg-[#18171A] border border-amber-500/45 dark:border-amber-400/45 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+          <div className="px-4 py-3 border-b border-stone-200 dark:border-amber-500/[0.14] bg-stone-50 dark:bg-[#111113] flex items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-2 min-w-0">
-              <div className="w-7 h-7 rounded-lg bg-yellow-400/15 dark:bg-yellow-400/20 border border-yellow-400/40 text-yellow-700 dark:text-yellow-400 flex items-center justify-center shrink-0">
+              <div className="w-7 h-7 rounded-lg bg-amber-400/15 dark:bg-amber-400/20 border border-amber-400/40 text-amber-700 dark:text-amber-400 flex items-center justify-center shrink-0">
                 <Shield className="w-3.5 h-3.5" />
               </div>
               <div className="min-w-0">
-                <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                <div className="text-xs font-bold text-stone-900 dark:text-white truncate">
                   Personal Box · @{user.username}
                 </div>
-                <div className="text-[10px] font-mono text-blue-600 dark:text-blue-400">
+                <div className="text-[10px] font-mono text-amber-600 dark:text-amber-400">
                   Direct 1-on-1 with ADMIN
                 </div>
               </div>
@@ -187,7 +187,7 @@ export function PersonalChatBox({
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5 bg-slate-50/70 dark:bg-[#06070A]/60">
+          <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5 bg-stone-50/70 dark:bg-[#111113]/75">
             {messages.length === 0 ? (
               <div className="text-center text-xs text-slate-500 dark:text-slate-400 py-10 px-4 leading-relaxed">
                 This is your private 1-on-1 inbox. Messages sent directly by ADMIN appear here in real time, and you can reply anytime.
@@ -233,7 +233,7 @@ export function PersonalChatBox({
 
           <form
             onSubmit={handleSend}
-            className="p-3 border-t border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0B0E16] shrink-0 space-y-1.5"
+            className="p-3 border-t border-stone-200 dark:border-amber-500/[0.12] bg-white dark:bg-[#18171A] shrink-0 space-y-1.5"
           >
             {error && <p className="text-[11px] text-red-600 dark:text-red-400">{error}</p>}
             <div className="flex items-center gap-2">
@@ -243,12 +243,12 @@ export function PersonalChatBox({
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 placeholder="Write a personal message to Admin..."
-                className="flex-1 bg-slate-50 dark:bg-[#06070A] border border-slate-300 dark:border-white/[0.08] rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-yellow-400"
+                className="flex-1 bg-stone-50 dark:bg-[#111113] border border-stone-300 dark:border-amber-500/[0.14] rounded-lg px-3 py-2 text-xs text-stone-900 dark:text-white placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:border-amber-400"
               />
               <button
                 type="submit"
                 disabled={sending || !input.trim()}
-                className="p-2 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 disabled:opacity-40 cursor-pointer shrink-0"
+                className="p-2 rounded-lg bg-gradient-to-r from-yellow-400 to-amber-500 hover:brightness-105 text-stone-950 disabled:opacity-40 cursor-pointer shrink-0"
                 aria-label="Send personal message"
               >
                 <Send className="w-4 h-4" />

@@ -45,7 +45,7 @@ export function NotificationBar({
   const latestUser = unreadUser[0];
 
   return (
-    <div className="border-b border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#090B11]">
+    <div className="border-b border-stone-200 dark:border-amber-500/[0.12] bg-white dark:bg-[#131215]">
       <div className="max-w-[1640px] mx-auto px-4 sm:px-6 py-2 flex flex-col gap-2">
         {isAdmin && latestAdmin && (
           <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2 rounded-lg bg-red-50 dark:bg-red-500/12 border border-red-300 dark:border-red-500/40 text-xs">
@@ -139,7 +139,7 @@ export function NotificationBar({
                   onDismissUserNotification(latestUser.id);
                   onGoToWallet();
                 }}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white hover:bg-slate-100 dark:bg-[#06070A] dark:hover:bg-[#121622] border border-slate-300 dark:border-white/[0.1] text-[11px] font-medium text-blue-700 dark:text-blue-400 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white hover:bg-stone-100 dark:bg-[#111113] dark:hover:bg-[#221F25] border border-stone-300 dark:border-amber-500/[0.16] text-[11px] font-medium text-amber-700 dark:text-amber-400 cursor-pointer"
               >
                 <span>Open Wallet</span>
                 <ArrowRight className="w-3 h-3" />
@@ -188,7 +188,7 @@ export function NotificationBell({
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="relative p-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#0B0E16] dark:hover:bg-[#121622] border border-slate-200 dark:border-white/[0.08] text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+        className="relative p-2 rounded-lg bg-stone-100 hover:bg-stone-200 dark:bg-[#1B1A1E] dark:hover:bg-[#242228] border border-stone-200 dark:border-amber-500/[0.16] text-stone-700 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white cursor-pointer"
         aria-label="Notifications"
         title="Transaction notifications"
       >
@@ -201,8 +201,8 @@ export function NotificationBell({
       </button>
 
       {open && (
-        <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white dark:bg-[#0B0E16] border border-slate-200 dark:border-white/[0.1] rounded-xl shadow-2xl z-50 overflow-hidden">
-          <div className="px-4 py-3 border-b border-slate-200 dark:border-white/[0.08] flex items-center justify-between">
+        <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white dark:bg-[#18171A] border border-stone-200 dark:border-amber-500/[0.16] rounded-xl shadow-2xl z-50 overflow-hidden">
+          <div className="px-4 py-3 border-b border-stone-200 dark:border-amber-500/[0.12] flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-900 dark:text-white">Notifications Center</span>
             <button
               type="button"

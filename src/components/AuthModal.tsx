@@ -185,21 +185,26 @@ export function AuthModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/70 dark:bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-white dark:bg-[#0B0E16] border border-slate-200 dark:border-white/[0.1] rounded-xl shadow-2xl overflow-hidden">
-        <div className="h-[2px] valence-tricolor-bar" />
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-white/[0.08]">
-          <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
-            {twoFactorTempToken
-              ? 'Two-Factor Verification'
-              : mode === 'login'
-              ? `Sign In to ${siteName}`
-              : `Create ${siteName} Account`}
-          </h2>
+    <div className="fixed inset-0 z-50 bg-stone-950/75 dark:bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="w-full max-w-md bg-white dark:bg-[#18171A] border border-stone-200 dark:border-amber-500/[0.16] rounded-xl shadow-2xl overflow-hidden">
+        <div className="h-[2.5px] valence-tricolor-bar" />
+        <div className="flex items-center justify-between px-5 py-4 border-b border-stone-200 dark:border-amber-500/[0.12]">
+          <div className="flex items-center gap-2.5">
+            <span className="w-6 h-6 rounded-md bg-[#161618] border border-amber-400/45 overflow-hidden shrink-0">
+              <img src="/assets/aistudio/1797083378671_bf045f2e.jpg" alt="" className="w-full h-full object-cover scale-[1.12]" />
+            </span>
+            <h2 className="font-display text-base font-bold text-stone-900 dark:text-white">
+              {twoFactorTempToken
+                ? 'Two-Factor Verification'
+                : mode === 'login'
+                ? `Sign In to ${siteName}`
+                : `Create ${siteName} Account`}
+            </h2>
+          </div>
           <button
             type="button"
             onClick={resetAndClose}
-            className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+            className="p-1.5 text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-white rounded-lg hover:bg-stone-100 dark:hover:bg-white/[0.06]"
             aria-label="Close sign in dialog"
           >
             <X className="w-4 h-4" />
@@ -209,8 +214,8 @@ export function AuthModal({
         <div className="p-5 space-y-4">
           {twoFactorTempToken ? (
             <form onSubmit={handleVerify2FA} className="space-y-4">
-              <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
-                <Lock className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+              <div className="flex items-center gap-2 text-xs text-stone-600 dark:text-stone-300">
+                <Lock className="w-4 h-4 text-amber-500 dark:text-amber-400 shrink-0" />
                 <span>Enter the 6-digit code from your authenticator app or a recovery code.</span>
               </div>
               <input
@@ -219,7 +224,7 @@ export function AuthModal({
                 value={totpCode}
                 onChange={(e) => setTotpCode(e.target.value)}
                 placeholder="123456 or XXXX-XXXX"
-                className="w-full bg-slate-50 dark:bg-[#06070A] border border-slate-300 dark:border-white/[0.08] rounded-lg px-3.5 py-2.5 text-sm font-mono text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                className="w-full bg-stone-50 dark:bg-[#111113] border border-stone-300 dark:border-amber-500/[0.16] rounded-lg px-3.5 py-2.5 text-sm font-mono text-stone-900 dark:text-white focus:outline-none focus:border-amber-400"
               />
               {error && (
                 <div className="text-xs text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-500/10 border border-red-300 dark:border-red-500/30 rounded-lg px-3 py-2">
@@ -229,14 +234,14 @@ export function AuthModal({
               <button
                 type="submit"
                 disabled={loading || !totpCode.trim()}
-                className="w-full py-2.5 px-4 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-bold text-sm cursor-pointer disabled:opacity-50"
+                className="w-full py-2.5 px-4 rounded-lg bg-gradient-to-r from-yellow-400 via-amber-400 to-orange-500 hover:brightness-105 text-stone-950 font-bold text-sm cursor-pointer disabled:opacity-50"
               >
                 Verify &amp; Continue
               </button>
             </form>
           ) : (
             <>
-              <div className="grid grid-cols-2 gap-1 bg-slate-100 dark:bg-[#06070A] p-1 rounded-lg border border-slate-200 dark:border-white/[0.08]">
+              <div className="grid grid-cols-2 gap-1 bg-stone-100 dark:bg-[#111113] p-1 rounded-lg border border-stone-200 dark:border-amber-500/[0.14]">
                 <button
                   type="button"
                   onClick={() => {
@@ -245,8 +250,8 @@ export function AuthModal({
                   }}
                   className={`py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                     mode === 'login'
-                      ? 'bg-blue-600 text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      ? 'bg-gradient-to-r from-red-600 via-amber-500 to-orange-500 text-stone-950 font-bold shadow-xs'
+                      : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
                   }`}
                 >
                   Sign In
@@ -259,8 +264,8 @@ export function AuthModal({
                   }}
                   className={`py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                     mode === 'register'
-                      ? 'bg-blue-600 text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      ? 'bg-gradient-to-r from-red-600 via-amber-500 to-orange-500 text-stone-950 font-bold shadow-xs'
+                      : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200'
                   }`}
                 >
                   Create Account
@@ -311,7 +316,7 @@ export function AuthModal({
                         value={username}
                         onChange={(e) => setUsername(e.target.value)}
                         placeholder="satoshi_v"
-                        className="w-full bg-slate-50 dark:bg-[#06070A] border border-slate-300 dark:border-white/[0.08] rounded-lg px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                        className="w-full bg-slate-50 dark:bg-[#111113] border border-stone-300 dark:border-amber-500/[0.14] rounded-lg px-3 py-2 text-sm text-stone-900 dark:text-white focus:outline-none focus:border-amber-400"
                       />
                     </div>
                     <div>
@@ -322,7 +327,7 @@ export function AuthModal({
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
                         placeholder="you@domain.com"
-                        className="w-full bg-slate-50 dark:bg-[#06070A] border border-slate-300 dark:border-white/[0.08] rounded-lg px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                        className="w-full bg-slate-50 dark:bg-[#111113] border border-stone-300 dark:border-amber-500/[0.14] rounded-lg px-3 py-2 text-sm text-stone-900 dark:text-white focus:outline-none focus:border-amber-400"
                       />
                     </div>
                   </>
@@ -335,7 +340,7 @@ export function AuthModal({
                       value={identifier}
                       onChange={(e) => setIdentifier(e.target.value)}
                       placeholder="you@domain.com"
-                      className="w-full bg-slate-50 dark:bg-[#06070A] border border-slate-300 dark:border-white/[0.08] rounded-lg px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                      className="w-full bg-slate-50 dark:bg-[#111113] border border-stone-300 dark:border-amber-500/[0.14] rounded-lg px-3 py-2 text-sm text-stone-900 dark:text-white focus:outline-none focus:border-amber-400"
                     />
                   </div>
                 )}
@@ -348,7 +353,7 @@ export function AuthModal({
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Minimum 8 characters"
-                    className="w-full bg-slate-50 dark:bg-[#06070A] border border-slate-300 dark:border-white/[0.08] rounded-lg px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                    className="w-full bg-slate-50 dark:bg-[#111113] border border-stone-300 dark:border-amber-500/[0.14] rounded-lg px-3 py-2 text-sm text-stone-900 dark:text-white focus:outline-none focus:border-amber-400"
                   />
                 </div>
 
@@ -367,7 +372,7 @@ export function AuthModal({
                 <button
                   type="submit"
                   disabled={loading || (mode === 'register' && !registrationsOpen)}
-                  className="w-full py-2.5 px-4 rounded-lg bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-bold text-sm transition-colors cursor-pointer disabled:opacity-50"
+                  className="w-full py-2.5 px-4 rounded-lg bg-gradient-to-r from-yellow-400 via-amber-400 to-orange-500 hover:brightness-105 text-stone-950 font-bold text-sm transition-all cursor-pointer disabled:opacity-50"
                 >
                   {mode === 'login' ? 'Sign In' : registrationsOpen ? 'Create Account' : 'Registrations Paused'}
                 </button>

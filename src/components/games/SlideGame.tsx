@@ -10,6 +10,8 @@ interface SlideGameProps {
   user: ClientUser | null;
   rates: RainConfig['rates'];
   houseEdge?: number;
+  walletType?: WalletType;
+  onWalletTypeChange?: (w: WalletType) => void;
   onUserUpdate: (u: ClientUser) => void;
   onBetCompleted: (b: BetRecord) => void;
   onRequireAuth: () => void;
@@ -64,18 +66,22 @@ function getTileTone(mult: number, isHit: boolean): string {
   if (mult >= 2) {
     return 'bg-cyan-500/15 border-cyan-500/45 text-cyan-700 dark:text-cyan-300';
   }
-  return 'bg-slate-100 dark:bg-[#0E1324] border-slate-300 dark:border-white/[0.1] text-slate-700 dark:text-slate-300';
+  return 'bg-slate-100 dark:bg-[#18171A] border-slate-300 dark:border-amber-500/[0.16] text-slate-700 dark:text-slate-300';
 }
 
 export function SlideGame({
   user,
   rates,
   houseEdge = 1,
+  walletType: controlledWalletType,
+  onWalletTypeChange,
   onUserUpdate,
   onBetCompleted,
   onRequireAuth,
 }: SlideGameProps) {
-  const [walletType, setWalletType] = useState<WalletType>('main');
+  const [internalWalletType, setInternalWalletType] = useState<WalletType>('main');
+  const walletType = controlledWalletType ?? internalWalletType;
+  const setWalletType = onWalletTypeChange ?? setInternalWalletType;
   const [betAmount, setBetAmount] = useState('10.0000');
   const [targetInput, setTargetInput] = useState('2.00');
   const [loading, setLoading] = useState(false);
@@ -203,7 +209,7 @@ export function SlideGame({
     <div className="flex flex-col gap-3.5">
       {/* Top Game Display Arena */}
       <div
-        className={`rounded-2xl border border-slate-200 dark:border-white/[0.08] p-4 sm:p-6 flex flex-col justify-between gap-5 min-h-[285px] relative overflow-hidden bg-white dark:bg-[#0E1324] ${
+        className={`rounded-2xl border border-slate-200 dark:border-amber-500/[0.14] p-4 sm:p-6 flex flex-col justify-between gap-5 min-h-[285px] relative overflow-hidden bg-white dark:bg-[#18171A] ${
           lastOutcome && !sliding && !lastOutcome.won ? 'animate-board-shake' : ''
         }`}
       >
@@ -244,7 +250,7 @@ export function SlideGame({
                   className={`px-2 py-0.5 rounded-lg text-[11px] font-mono tabular-nums font-semibold border ${
                     item.won
                       ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-700 dark:text-emerald-300'
-                      : 'bg-slate-100 dark:bg-[#090D1A] border-slate-300 dark:border-white/[0.08] text-slate-600 dark:text-slate-400'
+                      : 'bg-slate-100 dark:bg-[#111113] border-slate-300 dark:border-amber-500/[0.14] text-slate-600 dark:text-slate-400'
                   }`}
                 >
                   {item.crashMultiplier.toFixed(2)}x
@@ -255,17 +261,17 @@ export function SlideGame({
         </div>
 
         {/* Horizontal Multiplier Tape Track */}
-        <div className="relative z-10 rounded-xl border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#090D1A] py-6 overflow-hidden">
+        <div className="relative z-10 rounded-xl border border-slate-200 dark:border-amber-500/[0.14] bg-slate-50 dark:bg-[#111113] py-6 overflow-hidden">
           {/* Center Pointer Pin */}
           <div className="pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center justify-between">
-            <div className="w-3 h-3 rotate-45 bg-cyan-400 border border-white dark:border-[#090D1A] -mt-1.5 shadow" />
+            <div className="w-3 h-3 rotate-45 bg-cyan-400 border border-white dark:border-[#111113] -mt-1.5 shadow" />
             <div className="w-0.5 flex-1 bg-gradient-to-b from-cyan-400 via-indigo-400 to-cyan-400 opacity-90" />
-            <div className="w-3 h-3 rotate-45 bg-cyan-400 border border-white dark:border-[#090D1A] -mb-1.5 shadow" />
+            <div className="w-3 h-3 rotate-45 bg-cyan-400 border border-white dark:border-[#111113] -mb-1.5 shadow" />
           </div>
 
           {/* Left & Right edge fades */}
-          <div className="pointer-events-none absolute inset-y-0 left-0 w-14 bg-gradient-to-r from-slate-50 dark:from-[#090D1A] to-transparent z-10" />
-          <div className="pointer-events-none absolute inset-y-0 right-0 w-14 bg-gradient-to-l from-slate-50 dark:from-[#090D1A] to-transparent z-10" />
+          <div className="pointer-events-none absolute inset-y-0 left-0 w-14 bg-gradient-to-r from-slate-50 dark:from-[#111113] to-transparent z-10" />
+          <div className="pointer-events-none absolute inset-y-0 right-0 w-14 bg-gradient-to-l from-slate-50 dark:from-[#111113] to-transparent z-10" />
 
           {/* Sliding Track */}
           <div
@@ -337,7 +343,7 @@ export function SlideGame({
       </div>
 
       {/* Bottom Game Control Panel */}
-      <div className="bg-white dark:bg-[#0E1324] border border-slate-200 dark:border-white/[0.08] rounded-2xl p-3.5 sm:p-4">
+      <div className="bg-white dark:bg-[#18171A] border border-slate-200 dark:border-amber-500/[0.14] rounded-2xl p-3.5 sm:p-4">
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_210px] gap-3.5 items-end">
           <BetControls
             user={user}
@@ -365,11 +371,11 @@ export function SlideGame({
                   disabled={loading || sliding}
                   value={targetInput}
                   onChange={(e) => setTargetInput(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-[#090D1A] border border-slate-300 dark:border-white/[0.1] rounded-lg px-2.5 py-1.5 text-xs sm:text-sm font-mono tabular-nums font-bold text-slate-900 dark:text-white focus:outline-none focus:border-sky-500"
+                  className="w-full bg-slate-50 dark:bg-[#111113] border border-slate-300 dark:border-amber-500/[0.16] rounded-lg px-2.5 py-1.5 text-xs sm:text-sm font-mono tabular-nums font-bold text-slate-900 dark:text-white focus:outline-none focus:border-sky-500"
                 />
               </div>
 
-              <div className="bg-slate-50 dark:bg-[#090D1A] border border-slate-200 dark:border-white/[0.08] rounded-lg px-2.5 py-1.5 flex flex-col justify-center">
+              <div className="bg-slate-50 dark:bg-[#111113] border border-slate-200 dark:border-amber-500/[0.14] rounded-lg px-2.5 py-1.5 flex flex-col justify-center">
                 <div className="flex justify-between text-[10px] text-slate-600 dark:text-slate-400">
                   <span>Chance</span>
                   <span className="font-mono tabular-nums font-semibold text-sky-600 dark:text-sky-400">
@@ -395,7 +401,7 @@ export function SlideGame({
                   className={`py-1 text-[11px] font-mono font-semibold rounded-lg border transition-colors cursor-pointer ${
                     Math.abs(validTarget - preset) < 0.005
                       ? 'bg-gradient-to-r from-sky-500 to-indigo-600 text-white border-sky-400/50'
-                      : 'bg-slate-50 dark:bg-[#090D1A] border-slate-300 dark:border-white/[0.08] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      : 'bg-slate-50 dark:bg-[#111113] border-slate-300 dark:border-amber-500/[0.14] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   } disabled:opacity-50`}
                 >
                   {preset}x

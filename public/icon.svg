@@ -1,17 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0B0E14" />
-      <stop offset="100%" stop-color="#131B2B" />
-    </linearGradient>
-    <linearGradient id="accent" x1="120" y1="120" x2="392" y2="392" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#10B981" />
-      <stop offset="55%" stop-color="#34D399" />
-      <stop offset="100%" stop-color="#22D3EE" />
-    </linearGradient>
-  </defs>
-  <rect width="512" height="512" rx="112" fill="url(#bg)" />
-  <rect x="24" y="24" width="464" height="464" rx="94" stroke="#10B981" stroke-opacity="0.35" stroke-width="8" />
-  <path d="M138 156L256 376L374 156H316L256 276L196 156H138Z" fill="url(#accent)" />
-  <circle cx="256" cy="144" r="22" fill="#F59E0B" />
+  <rect width="512" height="512" rx="112" fill="#161618" />
+  <rect x="20" y="20" width="472" height="472" rx="96" stroke="#F59E0B" stroke-opacity="0.32" stroke-width="6" />
+  <!-- Left Crimson Wing -->
+  <path d="M210 124L104 185V327L210 388V338L148 302V210L210 174V124Z" fill="#DC2626" />
+  <path d="M174 226H210V250H174V226Z" fill="#B91C1C" />
+  <path d="M174 262H210V286H174V262Z" fill="#B91C1C" />
+  <!-- Center Gold Caps & Hourglass -->
+  <path d="M222 114L256 94L290 114V146H222V114Z" fill="#FACC15" />
+  <path d="M222 158H290C290 198 268 220 264 256C268 292 290 314 290 354H222C222 314 244 292 248 256C244 220 222 198 222 158Z" fill="#F59E0B" />
+  <path d="M236 172H276C274 196 260 212 256 232C252 212 238 196 236 172Z" fill="#161618" />
+  <path d="M236 340H276C274 316 260 300 256 280C252 300 238 316 236 340Z" fill="#161618" />
+  <circle cx="256" cy="268" r="7" fill="#FACC15" />
+  <path d="M222 366H290V398L256 418L222 398V366Z" fill="#FACC15" />
+  <!-- Right Blaze Orange Wing -->
+  <path d="M302 124L408 185V327L302 388V338L364 302V210L302 174V124Z" fill="#EA580C" />
+  <path d="M302 196L344 220V292L302 316V196Z" fill="#F97316" />
 </svg>

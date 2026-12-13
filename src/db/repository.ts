@@ -1,4 +1,4 @@
-import { desc, eq, lt, or } from 'drizzle-orm';
+import { and, desc, eq, lt, or } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   adminLogs,
@@ -87,6 +87,7 @@ export function userRecordToRow(user: UserRecord): typeof users.$inferInsert {
     activeMines: user.activeMines ?? null,
     activeTower: user.activeTower ?? null,
     activeBlackjack: user.activeBlackjack ?? null,
+    activeSlots: user.activeSlots ?? null,
     theme: user.theme === 'light' ? 'light' : 'dark',
     emailPromosEnabled: user.emailPromosEnabled !== false,
     createdAtMs: Number(user.createdAt || Date.now()),
@@ -132,6 +133,7 @@ export function rowToUserRecord(row: typeof users.$inferSelect): UserRecord {
     activeMines: row.activeMines ?? undefined,
     activeTower: row.activeTower ?? undefined,
     activeBlackjack: row.activeBlackjack ?? undefined,
+    activeSlots: row.activeSlots ?? undefined,
     theme: row.theme === 'light' ? 'light' : 'dark',
     emailPromosEnabled: row.emailPromosEnabled !== false,
     createdAt: Number(row.createdAtMs),
@@ -182,6 +184,7 @@ export async function upsertUserDb(user: UserRecord): Promise<void> {
           activeMines: row.activeMines,
           activeTower: row.activeTower,
           activeBlackjack: row.activeBlackjack,
+          activeSlots: row.activeSlots,
           theme: row.theme,
           emailPromosEnabled: row.emailPromosEnabled,
           lastActiveAtMs: row.lastActiveAtMs,
@@ -750,8 +753,10 @@ export async function upsertRainRoundDb(round: RainRound): Promise<void> {
       .onConflictDoUpdate({
         target: rainRounds.roundId,
         set: {
+          rainType: round.rainType || 'balance',
           status: round.status,
           data: round,
+          startedAtMs: Number(round.startedAt),
         },
       });
   } catch (error) {
@@ -891,7 +896,9 @@ export async function fetchAllSnapshotFromDb(): Promise<LoadedDbSnapshot> {
       coinDropRows,
       triviaDropRows,
       wagerRaceRows,
-      rainRoundRows,
+      liveRainRoundRows,
+      balanceRainRoundRows,
+      wagerRainRoundRows,
       txRows,
       betRows,
       chatRows,
@@ -909,7 +916,19 @@ export async function fetchAllSnapshotFromDb(): Promise<LoadedDbSnapshot> {
       db.select().from(coinDrops).orderBy(desc(coinDrops.startedAtMs)).limit(40),
       db.select().from(triviaDrops).orderBy(desc(triviaDrops.startedAtMs)).limit(40),
       db.select().from(wagerRaces).orderBy(desc(wagerRaces.startedAtMs)).limit(20),
-      db.select().from(rainRounds).orderBy(desc(rainRounds.startedAtMs)).limit(80),
+      db.select().from(rainRounds).where(eq(rainRounds.status, 'LIVE')).orderBy(desc(rainRounds.startedAtMs)),
+      db
+        .select()
+        .from(rainRounds)
+        .where(and(eq(rainRounds.rainType, 'balance')))
+        .orderBy(desc(rainRounds.startedAtMs))
+        .limit(40),
+      db
+        .select()
+        .from(rainRounds)
+        .where(and(eq(rainRounds.rainType, 'wager')))
+        .orderBy(desc(rainRounds.startedAtMs))
+        .limit(40),
       db
         .select()
         .from(transactions)
@@ -923,6 +942,16 @@ export async function fetchAllSnapshotFromDb(): Promise<LoadedDbSnapshot> {
       db.select().from(emailLogs).orderBy(desc(emailLogs.createdAtMs)).limit(250),
       db.select().from(kycDocumentHashes),
     ]);
+
+    const rainRoundsById = new Map<string, RainRound>();
+    for (const row of [...liveRainRoundRows, ...balanceRainRoundRows, ...wagerRainRoundRows]) {
+      if (!rainRoundsById.has(row.roundId)) {
+        rainRoundsById.set(row.roundId, row.data);
+      }
+    }
+    const mergedRainRounds = Array.from(rainRoundsById.values()).sort(
+      (a, b) => Number(b.startedAt || 0) - Number(a.startedAt || 0)
+    );
 
     const pRow = platformRows[0];
     const kycMap: Record<string, string> = {};
@@ -1001,7 +1030,7 @@ export async function fetchAllSnapshotFromDb(): Promise<LoadedDbSnapshot> {
       coinDrops: coinDropRows.map((r) => r.data),
       triviaDrops: triviaDropRows.map((r) => r.data),
       wagerRaces: wagerRaceRows.map((r) => r.data),
-      rainRounds: rainRoundRows.map((r) => r.data),
+      rainRounds: mergedRainRounds,
       transactions: txRows.map((t) => ({
         id: t.id,
         userId: t.userId,

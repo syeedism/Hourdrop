@@ -2,10 +2,12 @@ import crypto from 'node:crypto';
 import type { WebSocket } from 'ws';
 import {
   addWalletWagerRequirement,
+  DEFAULT_SITE_SETTINGS,
   getUsdValue,
   getUserQualifiedWagerUsd,
   isDbLoaded,
   markAdminSyncNeeded,
+  persistPlatformStateNow,
   pickRandomBotAvatar,
   recordTransaction,
   roundCrypto,
@@ -101,7 +103,6 @@ export function broadcastChatMessage(msg: ChatMessage) {
   if (store.chatMessages.length > 200) {
     store.chatMessages.splice(0, store.chatMessages.length - 200);
   }
-  saveNow();
   if (isDbLoaded()) {
     void upsertChatMessageDb(msg).catch((err) => console.error('[DB] chat upsert failed:', err));
   }
@@ -122,6 +123,7 @@ export function broadcastBet(bet: BetRecord) {
 export function broadcastRainState() {
   broadcastEvent('rain:state', {
     rainConfig: store.rainConfig,
+    siteSettings: store.rainConfig.siteSettings || DEFAULT_SITE_SETTINGS,
     currentRainRound: store.currentRainRound,
     nextRainAt: store.nextRainAt,
     rainHistory: store.rainHistory.slice(0, 10),
@@ -350,11 +352,43 @@ export function getWagerRoundJoinWindowMs(round?: RainRound | null): number {
   return rawMs;
 }
 
+function computeAnchoredCycleTimes(
+  now: number,
+  cycleMs: number,
+  anchorEndsAt: number,
+  wasClosedEarly: boolean
+): { startedAt: number; endsAt: number } {
+  if (wasClosedEarly || !Number.isFinite(anchorEndsAt) || anchorEndsAt <= 0) {
+    return { startedAt: now, endsAt: now + cycleMs };
+  }
+  if (anchorEndsAt <= now) {
+    const steps = Math.floor((now - anchorEndsAt) / cycleMs) + 1;
+    const endsAt = anchorEndsAt + steps * cycleMs;
+    const startedAt = endsAt - cycleMs;
+    return { startedAt, endsAt };
+  }
+  // Future persisted anchor (e.g. restored from DB after clean gap): preserve deadline without resetting to full cycle
+  const excessSteps = Math.floor((anchorEndsAt - now) / cycleMs);
+  const endsAt = excessSteps > 0 ? anchorEndsAt - excessSteps * cycleMs : anchorEndsAt;
+  const startedAt = Math.min(now, endsAt - cycleMs);
+  return { startedAt, endsAt };
+}
+
 export function startRainRound(triggeredByAdmin = false, overrideWindowMinutes?: number): RainRound {
   const now = Date.now();
+  const prevRound = store.currentRainRound;
+  const prevClosedEarly = Boolean(
+    prevRound && (prevRound.endsAt > now + 2000 || triggeredByAdmin)
+  );
+  const prevAnchor =
+    (prevRound?.endsAt && prevRound.endsAt > 0 ? prevRound.endsAt : 0) ||
+    (store.rainHistory[0]?.endsAt && store.rainHistory[0].endsAt > 0 ? store.rainHistory[0].endsAt : 0) ||
+    store.nextRainAt ||
+    0;
+
   // Close existing live round if admin triggers manually
   if (store.currentRainRound && store.currentRainRound.status === 'LIVE') {
-    closeRainRound();
+    closeRainRound(triggeredByAdmin);
   }
 
   const { rewardPercent, minBalanceUsd, dropIntervalMinutes, claimWindowMinutes, payoutCurrency } =
@@ -369,6 +403,12 @@ export function startRainRound(triggeredByAdmin = false, overrideWindowMinutes?:
     ? totalCycleMinutes
     : Math.min(totalCycleMinutes, Math.max(1, Math.round(claimWindowMinutes || 5)));
   const waitMinutes = Math.max(0, totalCycleMinutes - joinWinMinutes);
+  const cycleMs = totalCycleMinutes * 60_000;
+
+  const { startedAt, endsAt } =
+    triggeredByAdmin || isManualOverride
+      ? { startedAt: now, endsAt: now + cycleMs }
+      : computeAnchoredCycleTimes(now, cycleMs, prevAnchor, prevClosedEarly && !prevRound);
 
   const roundId = `RND-${Math.floor(now / 1000)}`;
   const botTarget = 10 + Math.floor(Math.random() * 6);
@@ -377,8 +417,8 @@ export function startRainRound(triggeredByAdmin = false, overrideWindowMinutes?:
     roundId,
     rainType: 'balance',
     status: 'LIVE',
-    startedAt: now,
-    endsAt: now + totalCycleMinutes * 60_000,
+    startedAt,
+    endsAt,
     joinWindowMinutes: joinWinMinutes,
     rewardPercent,
     minBalanceUsd,
@@ -421,17 +461,23 @@ export function startRainRound(triggeredByAdmin = false, overrideWindowMinutes?:
     createdAt: now,
   });
 
-  saveNow();
   if (isDbLoaded()) {
     void upsertRainRoundDb(round).catch((err) => console.error('[DB] rain round upsert failed:', err));
+    void persistPlatformStateNow().catch((err) =>
+      console.error('[DB] start rain platformState persist failed:', err)
+    );
   }
   broadcastRainState();
   return round;
 }
 
-export function closeRainRound(): RainRound | null {
+export function closeRainRound(isManualEarly = false): RainRound | null {
   const round = store.currentRainRound;
   if (!round || round.status !== 'LIVE') return null;
+  const now = Date.now();
+  if (isManualEarly && round.endsAt > now + 2000) {
+    round.endsAt = now;
+  }
 
   const maxClaimUsd = round.maxClaimUsd ?? store.rainConfig.maxClaimUsd ?? 1;
   const participants = round.participants || [];
@@ -561,9 +607,12 @@ export function closeRainRound(): RainRound | null {
     createdAt: Date.now(),
   });
 
-  saveNow();
+  store.nextRainAt = round.endsAt;
   if (isDbLoaded()) {
     void upsertRainRoundDb(round).catch((err) => console.error('[DB] close rain round upsert failed:', err));
+    void persistPlatformStateNow().catch((err) =>
+      console.error('[DB] close rain platformState persist failed:', err)
+    );
   }
   broadcastRainState();
   return round;
@@ -680,8 +729,20 @@ export function startWagerRainRound(
   overrideWindowMinutes?: number
 ): RainRound {
   const now = Date.now();
+  const prevRound = store.currentWagerRainRound;
+  const prevClosedEarly = Boolean(
+    prevRound && (prevRound.endsAt > now + 2000 || triggeredByAdmin)
+  );
+  const prevAnchor =
+    (prevRound?.endsAt && prevRound.endsAt > 0 ? prevRound.endsAt : 0) ||
+    (store.wagerRainHistory[0]?.endsAt && store.wagerRainHistory[0].endsAt > 0
+      ? store.wagerRainHistory[0].endsAt
+      : 0) ||
+    store.nextWagerRainAt ||
+    0;
+
   if (store.currentWagerRainRound && store.currentWagerRainRound.status === 'LIVE') {
-    closeWagerRainRound();
+    closeWagerRainRound(triggeredByAdmin);
   }
 
   const potUsd = Math.max(0.01, Number(store.rainConfig.wagerRainPotUsd ?? 5));
@@ -697,6 +758,12 @@ export function startWagerRainRound(
     ? totalCycleMinutes
     : Math.min(totalCycleMinutes, joinCfgMin);
   const waitMinutes = Math.max(0, totalCycleMinutes - joinWinMinutes);
+  const cycleMs = totalCycleMinutes * 60_000;
+
+  const { startedAt, endsAt } =
+    triggeredByAdmin || isManualOverride
+      ? { startedAt: now, endsAt: now + cycleMs }
+      : computeAnchoredCycleTimes(now, cycleMs, prevAnchor, prevClosedEarly && !prevRound);
 
   const botTarget = 10 + Math.floor(Math.random() * 6); // 10-15 bots
   const selectedBotIds = selectRandomWagerBots(botTarget);
@@ -706,8 +773,8 @@ export function startWagerRainRound(
     roundId,
     rainType: 'wager',
     status: 'LIVE',
-    startedAt: now,
-    endsAt: now + totalCycleMinutes * 60_000,
+    startedAt,
+    endsAt,
     joinWindowMinutes: joinWinMinutes,
     rewardPercent: 0,
     minBalanceUsd: 0,
@@ -752,17 +819,23 @@ export function startWagerRainRound(
     createdAt: now,
   });
 
-  saveNow();
   if (isDbLoaded()) {
     void upsertRainRoundDb(round).catch((err) => console.error('[DB] start wager rain upsert failed:', err));
+    void persistPlatformStateNow().catch((err) =>
+      console.error('[DB] start wager rain platformState persist failed:', err)
+    );
   }
   broadcastRainState();
   return round;
 }
 
-export function closeWagerRainRound(): RainRound | null {
+export function closeWagerRainRound(isManualEarly = false): RainRound | null {
   const round = store.currentWagerRainRound;
   if (!round || round.status !== 'LIVE') return null;
+  const now = Date.now();
+  if (isManualEarly && round.endsAt > now + 2000) {
+    round.endsAt = now;
+  }
 
   const potUsd = Math.max(0.01, Number(round.wagerPotUsd ?? store.rainConfig.wagerRainPotUsd ?? 5));
   const participants = round.participants || [];
@@ -863,9 +936,12 @@ export function closeWagerRainRound(): RainRound | null {
     createdAt: Date.now(),
   });
 
-  saveNow();
+  store.nextWagerRainAt = round.endsAt;
   if (isDbLoaded()) {
     void upsertRainRoundDb(round).catch((err) => console.error('[DB] close wager rain upsert failed:', err));
+    void persistPlatformStateNow().catch((err) =>
+      console.error('[DB] close wager rain platformState persist failed:', err)
+    );
   }
   broadcastRainState();
   return round;
@@ -2000,19 +2076,17 @@ export function applyWagerProgression(
 }
 
 let schedulerStarted = false;
+let inReconcileTick = false;
 let nextBotChatAt = Date.now() + 6_000;
 const botRoundSchedule = new Map<string, number>();
 const wagerBotRoundSchedule = new Map<string, number>();
 
 let seededInitialBotChat = false;
 
-export function startRainScheduler() {
-  if (schedulerStarted) return;
-  schedulerStarted = true;
-
-  setInterval(() => {
-    if (!isDbLoaded()) return;
-
+export function reconcileSchedulersNow(): void {
+  if (!isDbLoaded() || inReconcileTick) return;
+  inReconcileTick = true;
+  try {
     const now = Date.now();
     const botsEnabled = store.rainConfig.siteSettings?.botsEnabled !== false;
 
@@ -2029,7 +2103,7 @@ export function startRainScheduler() {
 
     const round = store.currentRainRound;
     if (round && round.status === 'LIVE' && now >= round.endsAt) {
-      closeRainRound();
+      closeRainRound(false);
     }
     if (
       store.rainConfig.autoRainEnabled &&
@@ -2041,7 +2115,7 @@ export function startRainScheduler() {
     // Wager Rain lifecycle
     const wagerRound = store.currentWagerRainRound;
     if (wagerRound && wagerRound.status === 'LIVE' && now >= wagerRound.endsAt) {
-      closeWagerRainRound();
+      closeWagerRainRound(false);
     }
     if (
       store.rainConfig.wagerRainEnabled &&
@@ -2150,7 +2224,6 @@ export function startRainScheduler() {
           }
         }
         if (wagerBotsJoinedAny) {
-          saveNow();
           void upsertRainRoundDb(liveWager).catch((err) =>
             console.error('[DB] wager bot join upsert failed:', err)
           );
@@ -2171,5 +2244,14 @@ export function startRainScheduler() {
         nextBotChatAt = now + (7_000 + Math.floor(Math.random() * 8_000));
       }
     }
-  }, 1000);
+  } finally {
+    inReconcileTick = false;
+  }
+}
+
+export function startRainScheduler() {
+  if (schedulerStarted) return;
+  schedulerStarted = true;
+  reconcileSchedulersNow();
+  setInterval(reconcileSchedulersNow, 1000);
 }

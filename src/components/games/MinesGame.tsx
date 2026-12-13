@@ -10,6 +10,8 @@ interface MinesGameProps {
   user: ClientUser | null;
   rates: RainConfig['rates'];
   houseEdge?: number;
+  walletType?: WalletType;
+  onWalletTypeChange?: (w: WalletType) => void;
   onUserUpdate: (u: ClientUser) => void;
   onBetCompleted: (b: BetRecord) => void;
   onRequireAuth: () => void;
@@ -19,11 +21,15 @@ export function MinesGame({
   user,
   rates,
   houseEdge = 1,
+  walletType: controlledWalletType,
+  onWalletTypeChange,
   onUserUpdate,
   onBetCompleted,
   onRequireAuth,
 }: MinesGameProps) {
-  const [walletType, setWalletType] = useState<WalletType>('main');
+  const [internalWalletType, setInternalWalletType] = useState<WalletType>('main');
+  const walletType = controlledWalletType ?? internalWalletType;
+  const setWalletType = onWalletTypeChange ?? setInternalWalletType;
   const [betAmount, setBetAmount] = useState('10.0000');
   const [minesCount, setMinesCount] = useState(3);
   const [loading, setLoading] = useState(false);
@@ -41,11 +47,13 @@ export function MinesGame({
 
   useEffect(() => {
     if (active) {
-      setWalletType(active.walletType || 'main');
+      if (!controlledWalletType) {
+        setInternalWalletType(active.walletType || 'main');
+      }
       setBetAmount(formatCryptoAmount(active.betAmount, 'USDT'));
       setMinesCount(active.minesCount);
     }
-  }, [active?.id]);
+  }, [active?.id, controlledWalletType]);
 
   const handleStart = async () => {
     if (!user) {
@@ -159,7 +167,7 @@ export function MinesGame({
     <div className="flex flex-col gap-3.5">
       {/* Top Compact Viewport-Fit Graphic Vault Board */}
       <div
-        className={`rounded-2xl border border-slate-200 dark:border-indigo-300/[0.12] p-3.5 sm:p-5 flex flex-col items-center justify-between gap-3.5 relative overflow-hidden bg-white dark:bg-[#0E1324] ${
+        className={`rounded-2xl border border-slate-200 dark:border-amber-500/[0.14] p-3.5 sm:p-5 flex flex-col items-center justify-between gap-3.5 relative overflow-hidden bg-white dark:bg-[#18171A] ${
           lastResult?.status === 'busted' ? 'animate-board-shake' : ''
         }`}
       >
@@ -203,7 +211,7 @@ export function MinesGame({
             const isGem = Boolean(isRevealedActive || isRevealedEnd);
 
             let tileStyle =
-              'bg-slate-50 dark:bg-[#141B32] border-slate-300 dark:border-indigo-300/[0.16] shadow-[0_3px_0_0_#cbd5e1] dark:shadow-[0_3px_0_0_#070914] hover:-translate-y-0.5 hover:border-emerald-500 dark:hover:border-emerald-400 cursor-pointer';
+              'bg-slate-50 dark:bg-[#221F25] border-slate-300 dark:border-amber-500/[0.18] shadow-[0_3px_0_0_#cbd5e1] dark:shadow-[0_3px_0_0_#09090B] hover:-translate-y-0.5 hover:border-emerald-500 dark:hover:border-emerald-400 cursor-pointer';
             if (isGem) {
               tileStyle =
                 'bg-emerald-500/15 dark:bg-emerald-500/20 border-emerald-500 dark:border-emerald-400 shadow-[0_0_18px_-4px_rgba(16,185,129,0.55)] animate-tile-flip';
@@ -215,7 +223,7 @@ export function MinesGame({
                 'bg-rose-500/12 border-rose-400 dark:border-rose-500/45 animate-tile-flip';
             } else if (!active) {
               tileStyle =
-                'bg-slate-100 dark:bg-[#090D1A] border-slate-300 dark:border-indigo-300/[0.08] opacity-90';
+                'bg-slate-100 dark:bg-[#111113] border-slate-300 dark:border-amber-500/[0.1] opacity-90';
             }
 
             return (
@@ -315,7 +323,7 @@ export function MinesGame({
       </div>
 
       {/* Bottom Game Control Panel */}
-      <div className="bg-white dark:bg-[#0E1324] border border-slate-200 dark:border-indigo-300/[0.12] rounded-2xl p-3.5 sm:p-4 space-y-3">
+      <div className="bg-white dark:bg-[#18171A] border border-slate-200 dark:border-amber-500/[0.14] rounded-2xl p-3.5 sm:p-4 space-y-3">
         {active && (
           <div className="bg-emerald-500/10 border border-emerald-500/35 rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-3 text-xs animate-game-pop">
             <div className="flex items-center gap-4">
@@ -351,7 +359,7 @@ export function MinesGame({
           <BetControls
             user={user}
             rates={rates}
-            walletType={walletType}
+            walletType={active ? active.walletType || walletType : walletType}
             setWalletType={setWalletType}
             betAmount={betAmount}
             setBetAmount={setBetAmount}
@@ -385,7 +393,7 @@ export function MinesGame({
                   className={`py-1 text-xs font-mono font-semibold rounded-lg border transition-colors cursor-pointer ${
                     minesCount === preset
                       ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950 border-emerald-400'
-                      : 'bg-slate-50 dark:bg-[#090D1A] border-slate-300 dark:border-indigo-300/[0.1] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      : 'bg-slate-50 dark:bg-[#111113] border-slate-300 dark:border-amber-500/[0.12] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   } disabled:opacity-50`}
                 >
                   {preset}

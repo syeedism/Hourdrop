@@ -56,15 +56,15 @@ export function BetControls({
             Avail: {formatCryptoAmount(available, 'USDT')} USDT
           </span>
         </div>
-        <div className="grid grid-cols-3 gap-1 bg-slate-100 dark:bg-[#090D1A] p-1 rounded-lg border border-slate-200 dark:border-indigo-300/[0.12]">
+        <div className="grid grid-cols-3 gap-1 bg-stone-100 dark:bg-[#111113] p-1 rounded-lg border border-stone-200 dark:border-amber-500/[0.14]">
           <button
             type="button"
             disabled={disabled}
             onClick={() => setWalletType('main')}
             className={`flex flex-col items-center justify-center py-1 px-1 rounded-md text-[10px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               walletType === 'main'
-                ? 'bg-white dark:bg-[#141B32] text-emerald-700 dark:text-emerald-400 border border-emerald-400/50 shadow-xs dark:shadow-none'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 border border-transparent'
+                ? 'bg-white dark:bg-[#221F25] text-emerald-700 dark:text-emerald-400 border border-emerald-400/50 shadow-xs dark:shadow-none'
+                : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200 border border-transparent'
             } disabled:opacity-50`}
           >
             <span>Main</span>
@@ -78,8 +78,8 @@ export function BetControls({
             onClick={() => setWalletType('rain')}
             className={`flex flex-col items-center justify-center py-1 px-1 rounded-md text-[10px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               walletType === 'rain'
-                ? 'bg-white dark:bg-[#141B32] text-cyan-700 dark:text-cyan-400 border border-cyan-500/50 shadow-xs dark:shadow-none'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 border border-transparent'
+                ? 'bg-white dark:bg-[#221F25] text-cyan-700 dark:text-cyan-400 border border-cyan-500/50 shadow-xs dark:shadow-none'
+                : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200 border border-transparent'
             } disabled:opacity-50`}
           >
             <span>Rain</span>
@@ -93,8 +93,8 @@ export function BetControls({
             onClick={() => setWalletType('bonus')}
             className={`flex flex-col items-center justify-center py-1 px-1 rounded-md text-[10px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               walletType === 'bonus'
-                ? 'bg-white dark:bg-[#141B32] text-violet-700 dark:text-violet-400 border border-violet-500/50 shadow-xs dark:shadow-none'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 border border-transparent'
+                ? 'bg-white dark:bg-[#221F25] text-violet-700 dark:text-violet-400 border border-violet-500/50 shadow-xs dark:shadow-none'
+                : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-200 border border-transparent'
             } disabled:opacity-50`}
           >
             <span>Bonus</span>
@@ -122,7 +122,7 @@ export function BetControls({
             ≈ {formatUsd(usdEq)}
           </span>
         </div>
-        <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-[#090D1A] border border-slate-300 dark:border-indigo-300/[0.14] rounded-lg px-2.5 py-1.5 focus-within:border-cyan-500">
+        <div className="flex items-center gap-1.5 bg-stone-50 dark:bg-[#111113] border border-stone-300 dark:border-amber-500/[0.16] rounded-lg px-2.5 py-1.5 focus-within:border-amber-400">
           <CurrencyBadge currency="USDT" size="sm" />
           <input
             type="number"
@@ -131,14 +131,14 @@ export function BetControls({
             disabled={disabled}
             value={betAmount}
             onChange={(e) => setBetAmount(e.target.value)}
-            className="w-full bg-transparent text-xs sm:text-sm font-mono tabular-nums text-slate-900 dark:text-white focus:outline-none disabled:opacity-60"
+            className="w-full bg-transparent text-xs sm:text-sm font-mono tabular-nums text-stone-900 dark:text-white focus:outline-none disabled:opacity-60"
             placeholder="0.00"
           />
           <button
             type="button"
             disabled={disabled}
             onClick={() => scaleBet(0.5)}
-            className="px-1.5 py-1 text-[10px] font-mono bg-slate-200 hover:bg-slate-300 dark:bg-[#141B32] dark:hover:bg-cyan-500/25 text-slate-700 dark:text-slate-300 rounded transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
+            className="px-1.5 py-1 text-[10px] font-mono bg-stone-200 hover:bg-stone-300 dark:bg-[#221F25] dark:hover:bg-amber-500/25 text-stone-700 dark:text-stone-300 rounded transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
           >
             1/2
           </button>
@@ -146,7 +146,7 @@ export function BetControls({
             type="button"
             disabled={disabled}
             onClick={() => scaleBet(2)}
-            className="px-1.5 py-1 text-[10px] font-mono bg-slate-200 hover:bg-slate-300 dark:bg-[#141B32] dark:hover:bg-cyan-500/25 text-slate-700 dark:text-slate-300 rounded transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
+            className="px-1.5 py-1 text-[10px] font-mono bg-stone-200 hover:bg-stone-300 dark:bg-[#221F25] dark:hover:bg-amber-500/25 text-stone-700 dark:text-stone-300 rounded transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
           >
             2x
           </button>
@@ -154,7 +154,7 @@ export function BetControls({
             type="button"
             disabled={disabled || !user}
             onClick={setMax}
-            className="px-1.5 py-1 text-[10px] font-mono bg-slate-200 hover:bg-slate-300 dark:bg-[#141B32] dark:hover:bg-emerald-500/25 text-slate-700 dark:text-emerald-400 rounded transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
+            className="px-1.5 py-1 text-[10px] font-mono bg-stone-200 hover:bg-stone-300 dark:bg-[#221F25] dark:hover:bg-emerald-500/25 text-stone-700 dark:text-emerald-400 rounded transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
           >
             Max
           </button>

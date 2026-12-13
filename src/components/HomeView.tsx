@@ -1,31 +1,28 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
-  AlertTriangle,
+  ArrowLeft,
   ArrowRight,
-  Bell,
   Building2,
   Clock,
-  CloudRain,
-  Coins,
   Crown,
   Dices,
-  Flame,
-  Gamepad2,
+  Folder,
+  FolderOpen,
   Gem,
   Grid3X3,
-  HelpCircle,
-  Megaphone,
   Palette,
-  Pin,
   Rocket,
   ShieldCheck,
   SlidersHorizontal,
   Spade,
-  Sparkles,
+  Swords,
   TrendingUp,
   Trophy,
   Wallet,
 } from 'lucide-react';
+import originalZoneImg from '../assets/images/zone_original_casino_1797153402804.jpg';
+import skillZoneImg from '../assets/images/zone_skill_arena_1797153401800.jpg';
+import sportsZoneImg from '../assets/images/zone_sports_book_1797153403125.jpg';
 import type {
   ChatMessage,
   ClientUser,
@@ -38,8 +35,6 @@ import type {
   TriviaDropRecord,
   WagerRaceRecord,
 } from '../types';
-import { formatUsd } from './CryptoIcon';
-import { PlayerAvatar } from './PlayerAvatar';
 import type { AppSectionId } from './AppSidebar';
 
 interface HomeViewProps {
@@ -62,102 +57,84 @@ interface HomeViewProps {
   onRequireAuth: () => void;
 }
 
-function formatCountdown(ms: number): string {
-  const totalSec = Math.max(0, Math.floor(ms / 1000));
-  const hrs = Math.floor(totalSec / 3600);
-  const mins = Math.floor((totalSec % 3600) / 60);
-  const secs = totalSec % 60;
-  if (hrs > 0) return `${hrs}h ${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`;
-  return `${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`;
-}
+type HomeFolderId = 'original' | 'skill' | 'sports';
 
-const GAME_SHORTCUT_CARDS: {
+const ORIGINAL_CASINO_GAMES: {
   id: GameType;
   name: string;
   tagline: string;
   icon: typeof Gem;
   iconBg: string;
-  hoverBorder: string;
 }[] = [
   {
     id: 'mines',
     name: 'Mines',
-    tagline: 'Uncover gems & cash out before hitting traps',
+    tagline: 'Uncover gems & cash out before hitting mines',
     icon: Gem,
-    iconBg: 'bg-gradient-to-br from-emerald-400 to-teal-500 text-slate-950 shadow-sm',
-    hoverBorder: 'hover:border-emerald-500/60 dark:hover:border-emerald-400/60',
+    iconBg: 'bg-gradient-to-br from-emerald-400 to-teal-500 text-slate-950 shadow-xs',
   },
   {
     id: 'dice',
     name: 'Dice',
-    tagline: 'Classic 0.00–99.99 over/under probability roll',
+    tagline: '0.00–99.99 over/under probability roll',
     icon: Dices,
-    iconBg: 'bg-gradient-to-br from-cyan-400 to-sky-500 text-slate-950 shadow-sm',
-    hoverBorder: 'hover:border-cyan-500/60 dark:hover:border-cyan-400/60',
+    iconBg: 'bg-gradient-to-br from-cyan-400 to-sky-500 text-slate-950 shadow-xs',
   },
   {
     id: 'tower',
     name: 'Tower',
-    tagline: 'Ascend 8 floors with escalating risk tiers',
+    tagline: 'Ascend 8 floors across escalating risk tiers',
     icon: Building2,
-    iconBg: 'bg-gradient-to-br from-amber-400 to-orange-500 text-slate-950 shadow-sm',
-    hoverBorder: 'hover:border-amber-500/60 dark:hover:border-amber-400/60',
+    iconBg: 'bg-gradient-to-br from-amber-400 to-orange-500 text-slate-950 shadow-xs',
   },
   {
     id: 'blackjack',
     name: 'Blackjack',
-    tagline: 'Beat the dealer with 3:2 natural payouts',
+    tagline: 'Classic 21 with 3:2 natural payouts',
     icon: Spade,
-    iconBg: 'bg-gradient-to-br from-violet-500 to-fuchsia-600 text-white shadow-sm',
-    hoverBorder: 'hover:border-violet-500/60 dark:hover:border-violet-400/60',
+    iconBg: 'bg-gradient-to-br from-violet-500 to-fuchsia-600 text-white shadow-xs',
   },
   {
     id: 'baccarat',
     name: 'Baccarat',
-    tagline: 'Fast Punto Banco draws for Player, Banker, or Tie',
+    tagline: 'Fast Punto Banco for Player, Banker, or Tie',
     icon: Crown,
-    iconBg: 'bg-gradient-to-br from-rose-500 to-pink-600 text-white shadow-sm',
-    hoverBorder: 'hover:border-rose-500/60 dark:hover:border-rose-400/60',
+    iconBg: 'bg-gradient-to-br from-rose-500 to-red-600 text-white shadow-xs',
   },
   {
     id: 'limbo',
     name: 'Limbo',
-    tagline: 'Set your target multiplier up to 1,000,000x',
+    tagline: 'Target multipliers up to 1,000,000x',
     icon: Rocket,
-    iconBg: 'bg-gradient-to-br from-indigo-500 to-blue-600 text-white shadow-sm',
-    hoverBorder: 'hover:border-indigo-500/60 dark:hover:border-indigo-400/60',
+    iconBg: 'bg-gradient-to-br from-orange-400 to-amber-500 text-slate-950 shadow-xs',
   },
   {
     id: 'keno',
     name: 'Keno',
-    tagline: 'Pick up to 10 lucky numbers with risk presets',
+    tagline: 'Pick up to 10 numbers with custom risk',
     icon: Grid3X3,
-    iconBg: 'bg-gradient-to-br from-teal-400 to-emerald-600 text-slate-950 shadow-sm',
-    hoverBorder: 'hover:border-teal-500/60 dark:hover:border-teal-400/60',
+    iconBg: 'bg-gradient-to-br from-teal-400 to-emerald-600 text-slate-950 shadow-xs',
   },
   {
     id: 'crash',
     name: 'Crash',
-    tagline: 'Ride the rising multiplier curve to your auto-cashout',
+    tagline: 'Ride the rising multiplier before crash',
     icon: TrendingUp,
-    iconBg: 'bg-gradient-to-br from-orange-500 to-rose-600 text-white shadow-sm',
-    hoverBorder: 'hover:border-orange-500/60 dark:hover:border-orange-400/60',
+    iconBg: 'bg-gradient-to-br from-orange-500 to-red-600 text-white shadow-xs',
   },
   {
     id: 'slide',
     name: 'Slide',
-    tagline: 'Spin the smooth multiplier reel past your target',
+    tagline: 'Spin the multiplier reel past your target',
     icon: SlidersHorizontal,
-    iconBg: 'bg-gradient-to-br from-sky-400 to-indigo-600 text-white shadow-sm',
-    hoverBorder: 'hover:border-sky-500/60 dark:hover:border-sky-400/60',
+    iconBg: 'bg-gradient-to-br from-sky-400 to-blue-600 text-white shadow-xs',
   },
   {
     id: 'color_game',
     name: 'Color Game',
-    tagline: 'Predict Red, Green, or high-payout Violet prism drops',
+    tagline: 'Predict Red, Green, or Violet prism drops',
     icon: Palette,
-    iconBg: 'bg-gradient-to-br from-fuchsia-500 to-rose-500 text-white shadow-sm',
-    hoverBorder: 'hover:border-fuchsia-500/60 dark:hover:border-fuchsia-400/60',
+    iconBg: 'bg-gradient-to-br from-red-500 to-orange-500 text-white shadow-xs',
   },
 ];
 
@@ -174,715 +151,795 @@ const DEFAULT_HOME_HOUSE_EDGES: Record<GameType, number> = {
   color_game: 1,
 };
 
+function CasinoHologramSvg({ className = '' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 160 120"
+      fill="none"
+      aria-hidden="true"
+      className={className}
+    >
+      {/* Holographic projection base ellipse */}
+      <ellipse
+        cx="80"
+        cy="104"
+        rx="54"
+        ry="9"
+        stroke="url(#casHoloGrad)"
+        strokeWidth="1.2"
+        strokeDasharray="4 3"
+        opacity="0.7"
+      />
+      {/* Projection beam lines */}
+      <path
+        d="M36 102 L58 34 M124 102 L102 34 M80 108 L80 22"
+        stroke="url(#casHoloGrad)"
+        strokeWidth="0.9"
+        opacity="0.35"
+      />
+      {/* Isometric Playing Card + Diamond Core */}
+      <rect
+        x="52"
+        y="22"
+        width="38"
+        height="52"
+        rx="6"
+        transform="rotate(-12 71 48)"
+        stroke="url(#casHoloGrad)"
+        strokeWidth="1.6"
+        fill="rgba(250, 204, 21, 0.08)"
+      />
+      <rect
+        x="70"
+        y="26"
+        width="38"
+        height="52"
+        rx="6"
+        transform="rotate(10 89 52)"
+        stroke="url(#casHoloGrad)"
+        strokeWidth="1.6"
+        fill="rgba(249, 115, 22, 0.09)"
+      />
+      {/* Center Hourglass Diamond Emblem */}
+      <path
+        d="M80 34 L94 52 L80 70 L66 52 Z"
+        stroke="#FACC15"
+        strokeWidth="1.8"
+        fill="rgba(250, 204, 21, 0.16)"
+      />
+      <circle cx="80" cy="52" r="3.5" fill="#FACC15" />
+      {/* Orbiting Dice pips */}
+      <circle cx="42" cy="48" r="2.2" fill="#F97316" opacity="0.85" />
+      <circle cx="118" cy="44" r="2.2" fill="#DC2626" opacity="0.85" />
+      <circle cx="112" cy="82" r="1.8" fill="#FACC15" opacity="0.75" />
+      <defs>
+        <linearGradient id="casHoloGrad" x1="26" y1="20" x2="134" y2="104" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#FACC15" />
+          <stop offset="55%" stopColor="#F97316" />
+          <stop offset="100%" stopColor="#DC2626" />
+        </linearGradient>
+      </defs>
+    </svg>
+  );
+}
+
+function SkillHologramSvg({ className = '' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 160 120"
+      fill="none"
+      aria-hidden="true"
+      className={className}
+    >
+      {/* Projection base ring */}
+      <ellipse
+        cx="80"
+        cy="104"
+        rx="54"
+        ry="9"
+        stroke="url(#skillHoloGrad)"
+        strokeWidth="1.2"
+        strokeDasharray="4 3"
+        opacity="0.7"
+      />
+      {/* Precision Tactical Rings */}
+      <circle
+        cx="80"
+        cy="54"
+        r="34"
+        stroke="url(#skillHoloGrad)"
+        strokeWidth="1.3"
+        strokeDasharray="6 4"
+        opacity="0.75"
+      />
+      <circle
+        cx="80"
+        cy="54"
+        r="22"
+        stroke="#22D3EE"
+        strokeWidth="1.2"
+        opacity="0.65"
+      />
+      {/* Hexagon Arena Frame */}
+      <polygon
+        points="80,24 106,39 106,69 80,84 54,69 54,39"
+        stroke="url(#skillHoloGrad)"
+        strokeWidth="1.6"
+        fill="rgba(34, 211, 238, 0.08)"
+      />
+      {/* Crossed Duel Vectors */}
+      <path
+        d="M62 72 L98 36 M98 72 L62 36"
+        stroke="#F59E0B"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+      <circle cx="80" cy="54" r="4.5" fill="#22D3EE" />
+      <path
+        d="M42 54 H50 M110 54 H118 M80 16 V24 M80 84 V92"
+        stroke="#F59E0B"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        opacity="0.8"
+      />
+      <defs>
+        <linearGradient id="skillHoloGrad" x1="34" y1="22" x2="126" y2="96" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#F59E0B" />
+          <stop offset="55%" stopColor="#22D3EE" />
+          <stop offset="100%" stopColor="#FACC15" />
+        </linearGradient>
+      </defs>
+    </svg>
+  );
+}
+
+function SportsHologramSvg({ className = '' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 160 120"
+      fill="none"
+      aria-hidden="true"
+      className={className}
+    >
+      {/* Stadium turf & projection base */}
+      <ellipse
+        cx="80"
+        cy="104"
+        rx="56"
+        ry="9"
+        stroke="url(#sportHoloGrad)"
+        strokeWidth="1.2"
+        strokeDasharray="4 3"
+        opacity="0.7"
+      />
+      {/* Stadium Kinetic Arcs */}
+      <path
+        d="M32 76 C44 38, 116 38, 128 76"
+        stroke="url(#sportHoloGrad)"
+        strokeWidth="1.4"
+        strokeDasharray="5 3"
+        opacity="0.7"
+      />
+      <path
+        d="M44 82 C54 52, 106 52, 116 82"
+        stroke="#F97316"
+        strokeWidth="1.2"
+        opacity="0.55"
+      />
+      {/* Championship Cup Hologram */}
+      <path
+        d="M64 30 H96 V48 C96 58, 89 65, 80 65 C71 65, 64 58, 64 48 Z"
+        stroke="url(#sportHoloGrad)"
+        strokeWidth="1.8"
+        fill="rgba(249, 115, 22, 0.14)"
+      />
+      <path
+        d="M64 35 H55 C55 46, 59 51, 65 51 M96 35 H105 C105 46, 101 51, 95 51"
+        stroke="#F97316"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
+      <path
+        d="M80 65 V78 M68 78 H92"
+        stroke="#FACC15"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+      {/* Motion Stars / Odds Spark */}
+      <circle cx="48" cy="40" r="2.2" fill="#FACC15" opacity="0.85" />
+      <circle cx="114" cy="38" r="2.2" fill="#DC2626" opacity="0.85" />
+      <circle cx="80" cy="46" r="3" fill="#FACC15" opacity="0.9" />
+      <defs>
+        <linearGradient id="sportHoloGrad" x1="32" y1="26" x2="128" y2="92" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#DC2626" />
+          <stop offset="50%" stopColor="#F97316" />
+          <stop offset="100%" stopColor="#FACC15" />
+        </linearGradient>
+      </defs>
+    </svg>
+  );
+}
+
 export function HomeView({
   user,
   siteSettings,
-  promoBanners,
-  chatMessages,
-  pinnedChatMessage,
-  coinDrops,
-  triviaDrops,
   rainConfig,
-  currentRainRound,
-  nextRainAt,
-  currentWagerRainRound,
-  nextWagerRainAt,
-  wagerRaces,
   onNavigateSection,
   onLaunchGame,
-  onOpenChat,
   onRequireAuth,
 }: HomeViewProps) {
-  const [now, setNow] = useState(Date.now());
   const [heroImgFailed, setHeroImgFailed] = useState(false);
+  const [failedZoneImgs, setFailedZoneImgs] = useState<Partial<Record<HomeFolderId, boolean>>>({});
+  const [openFolder, setOpenFolder] = useState<HomeFolderId | null>(null);
+  const brandName = siteSettings?.siteName || 'Valence';
 
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, []);
-
-  const enabledPromos = promoBanners.filter((b) => b.enabled);
-  const adminNotices = [...chatMessages]
-    .filter((m) => m.type === 'admin_notice')
-    .sort((a, b) => b.createdAt - a.createdAt)
-    .slice(0, 6);
-
-  const liveCoinDrops = coinDrops.filter((c) => c.status === 'LIVE' && c.endsAt > now);
-  const liveTrivia = triviaDrops.filter((t) => t.status === 'LIVE' && t.endsAt > now);
-
-  const liveBalanceRainRemaining =
-    currentRainRound && currentRainRound.status === 'LIVE' && now < currentRainRound.endsAt
-      ? currentRainRound.endsAt - now
-      : Math.max(0, nextRainAt - now);
-
-  const liveWagerRainRemaining =
-    currentWagerRainRound &&
-    currentWagerRainRound.status === 'LIVE' &&
-    now < currentWagerRainRound.endsAt
-      ? currentWagerRainRound.endsAt - now
-      : Math.max(0, nextWagerRainAt - now);
-
-  const liveRace =
-    wagerRaces.find((r) => r.status === 'LIVE' && r.endsAt > now) ||
-    wagerRaces.find((r) => r.status === 'LIVE') ||
-    null;
-
-  const topRaceEntries = liveRace
-    ? Object.values(liveRace.entries || {})
-        .sort((a, b) => b.wagerUsd - a.wagerUsd)
-        .slice(0, 3)
-    : [];
-
-  const activeMilestones = (user?.wagerMilestones || []).filter((m) => m.status === 'ACTIVE');
+  const markZoneImgFailed = (id: HomeFolderId) => {
+    setFailedZoneImgs((prev) => ({ ...prev, [id]: true }));
+  };
 
   return (
-    <div className="space-y-6 pb-8">
-      {/* Chromatic Obsidian Hero Bento */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch animate-fade-up">
-        {/* Main Showcase Card (8 cols) */}
-        <div className="lg:col-span-8 relative overflow-hidden rounded-2xl border border-slate-200 dark:border-indigo-300/[0.12] bg-white dark:bg-[#0E1324] grid grid-cols-1 md:grid-cols-12 items-stretch">
-          <div aria-hidden="true" className="pointer-events-none absolute inset-0 valence-grid-bg opacity-75" />
-          <div aria-hidden="true" className="pointer-events-none absolute top-0 left-0 right-0 h-[3px] valence-spectrum-bar z-20" />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -top-24 -left-16 w-72 h-72 rounded-full bg-cyan-500/12 blur-3xl animate-aurora"
-          />
+    <div className="space-y-8 pb-10 max-w-6xl mx-auto">
+      {/* Minimal Brand Header */}
+      <section className="relative overflow-hidden rounded-2xl border border-stone-200 dark:border-amber-500/[0.16] bg-white dark:bg-[#18171A] p-6 sm:p-8 animate-fade-up">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute top-0 left-0 right-0 h-[2px] valence-spectrum-bar"
+        />
 
-          <div className="md:col-span-7 relative z-10 p-6 sm:p-7 flex flex-col justify-between gap-6">
-            <div className="space-y-3">
-              <div className="flex items-center gap-2 text-xs font-mono">
-                <span className="font-semibold text-emerald-600 dark:text-emerald-400">
-                  {siteSettings?.siteName || 'Valence'} Originals
-                </span>
-                <span aria-hidden="true" className="text-slate-400">·</span>
-                <span className="text-slate-600 dark:text-slate-400">Provably Fair Crypto Arcade</span>
-              </div>
-
-              <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-950 dark:text-white leading-[1.1] text-balance">
-                {siteSettings?.heroHeadline || '10 Originals, Hourly Rain Pools & Instant 3-Wallet Play'}
-              </h1>
-
-              <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
-                {siteSettings?.heroSubtitle ||
-                  'Review live platform notices, claim hourly balance and wager rain drops, climb active wager races, and launch any game instantly.'}
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => onNavigateSection('games')}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-400 via-cyan-400 to-sky-400 hover:brightness-105 text-slate-950 font-bold text-xs whitespace-nowrap shrink-0 cursor-pointer shadow-sm transition-all"
-              >
-                <Gamepad2 className="w-4 h-4" />
-                <span>{siteSettings?.heroCtaLabel || 'Play 10 Originals'}</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigateSection('rain')}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:brightness-110 text-white font-semibold text-xs whitespace-nowrap shrink-0 cursor-pointer shadow-sm transition-all"
-              >
-                <CloudRain className="w-4 h-4" />
-                <span>Rain &amp; Races</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!user) {
-                    onRequireAuth();
-                  } else {
-                    onNavigateSection('wallet');
-                  }
-                }}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#141B32] dark:hover:bg-[#1B2442] border border-slate-200 dark:border-indigo-300/[0.14] text-slate-800 dark:text-slate-200 font-semibold text-xs whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-              >
-                <Wallet className="w-4 h-4 text-amber-500 dark:text-amber-400" />
-                <span>{user ? 'Open 3 Wallets' : 'Sign In & Claim'}</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Chromatic Obsidian Prism Visual Frame */}
-          <div className="md:col-span-5 relative min-h-[190px] md:min-h-full overflow-hidden border-t md:border-t-0 md:border-l border-slate-200 dark:border-indigo-300/[0.1] bg-gradient-to-br from-slate-900 via-[#0E162E] to-[#13112B]">
-            {!heroImgFailed ? (
-              <img
-                src="/src/assets/images/valence_spectrum_hero_1796977447823.jpg"
-                alt="Valence chromatic prism refracting emerald, sapphire, coral, and amber light"
-                referrerPolicy="no-referrer"
-                onError={() => setHeroImgFailed(true)}
-                className="w-full h-full object-cover opacity-90 transition-transform duration-700 hover:scale-105"
-              />
-            ) : (
-              <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-emerald-500/20 via-cyan-500/15 to-violet-500/20">
-                <Sparkles className="w-9 h-9 text-cyan-300 mb-2" />
-                <span className="font-display text-sm font-bold text-white">Valence Spectrum</span>
-              </div>
-            )}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#070914]/85 via-[#070914]/25 to-transparent"
-            />
-            <div className="absolute bottom-3 left-3 right-3 z-10 flex items-center justify-between text-[11px] font-mono text-slate-200">
-              <span>HMAC-SHA256 Verified</span>
-              <span className="text-emerald-300 font-semibold">Up to 99.5% RTP</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Live Telemetry Instrument Panel (4 cols) */}
-        <div className="lg:col-span-4 rounded-2xl border border-slate-200 dark:border-indigo-300/[0.12] bg-white dark:bg-[#0E1324] divide-y divide-slate-200 dark:divide-indigo-300/[0.1] flex flex-col justify-between overflow-hidden">
-          <div className="p-4 flex items-center justify-between gap-3 bg-gradient-to-r from-cyan-500/[0.06] to-transparent">
-            <div>
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-cyan-700 dark:text-cyan-400">
-                <CloudRain className="w-3.5 h-3.5" />
-                <span>Balance Rain</span>
-              </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                {rainConfig.rewardPercent}% hourly drop
-              </div>
-            </div>
-            <div className="font-mono tabular-nums text-lg font-bold text-slate-950 dark:text-white">
-              {formatCountdown(liveBalanceRainRemaining)}
-            </div>
-          </div>
-
-          <div className="p-4 flex items-center justify-between gap-3 bg-gradient-to-r from-amber-500/[0.06] to-transparent">
-            <div>
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-600 dark:text-amber-400">
-                <Flame className="w-3.5 h-3.5" />
-                <span>Wager Rain</span>
-              </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                ${(rainConfig.wagerRainPotUsd || 5).toFixed(2)} equal split
-              </div>
-            </div>
-            <div className="font-mono tabular-nums text-lg font-bold text-slate-950 dark:text-white">
-              {formatCountdown(liveWagerRainRemaining)}
-            </div>
-          </div>
-
-          <div className="p-4 bg-gradient-to-r from-violet-500/[0.08] via-indigo-500/[0.05] to-transparent">
-            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-              <span>{user ? `Account · ${user.username}` : '3-Wallet Architecture'}</span>
-              {user?.rainBypassRequirements && (
-                <span className="font-mono font-bold text-violet-600 dark:text-amber-300">
-                  VIP Rain Pass
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+          <div className="flex items-start sm:items-center gap-4 sm:gap-5">
+            <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl overflow-hidden border border-stone-200 dark:border-amber-500/30 bg-[#161618] shrink-0 flex items-center justify-center">
+              {!heroImgFailed ? (
+                <img
+                  src="/assets/aistudio/1797083378671_bf045f2e.jpg"
+                  alt={`${brandName} emblem`}
+                  referrerPolicy="no-referrer"
+                  onError={() => setHeroImgFailed(true)}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <span className="font-display text-lg font-extrabold text-amber-400">
+                  {brandName.slice(0, 1).toUpperCase()}
                 </span>
               )}
             </div>
-            <div className="font-mono tabular-nums text-sm font-bold text-slate-950 dark:text-white mt-1">
-              {user
-                ? `Main ${formatUsd(user.totalBalanceUsd)} · Bonus ${formatUsd(
-                    user.bonusBalanceUsdt || 0
-                  )}`
-                : 'Main · Rain · Bonus USDT'}
-            </div>
-          </div>
-        </div>
-      </section>
 
-      {/* Pinned Notice Highlight */}
-      {pinnedChatMessage && (
-        <section className="rounded-xl border border-amber-500/40 bg-gradient-to-r from-amber-500/[0.08] via-white to-white dark:from-amber-500/[0.1] dark:via-[#0E1324] dark:to-[#0E1324] p-4 sm:p-5 flex flex-wrap items-start justify-between gap-4 animate-fade-up">
-          <div className="flex items-start gap-3 min-w-0 flex-1">
-            <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-amber-400 to-orange-500 text-slate-950 flex items-center justify-center shrink-0 shadow-xs">
-              <Pin className="w-4 h-4" />
-            </div>
-            <div className="min-w-0 space-y-1">
-              <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                <span className="font-bold text-amber-700 dark:text-amber-400">Pinned Notice</span>
+            <div className="space-y-1.5 min-w-0">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-stone-500 dark:text-stone-400">
+                <span className="font-semibold text-amber-600 dark:text-amber-400">{brandName}</span>
                 <span aria-hidden="true">·</span>
-                <span>{new Date(pinnedChatMessage.createdAt).toLocaleString()}</span>
+                <span>Provably Fair Crypto Gaming</span>
               </div>
-              {typeof pinnedChatMessage.meta?.title === 'string' && (
-                <h2 className="font-display text-sm sm:text-base font-bold text-slate-950 dark:text-white">
-                  {pinnedChatMessage.meta.title}
-                </h2>
-              )}
-              <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed break-words">
-                {pinnedChatMessage.text}
+              <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-stone-950 dark:text-white leading-tight text-balance">
+                Select a Gaming Zone
+              </h1>
+              <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-400 max-w-xl leading-relaxed">
+                Enter the Original Zone to play provably fair games in a dedicated window.
               </p>
             </div>
           </div>
-          {typeof pinnedChatMessage.meta?.ctaLabel === 'string' && (
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <button
               type="button"
               onClick={() => {
-                const target = pinnedChatMessage.meta?.ctaTarget;
-                if (target === 'wallet' || target === 'rain' || target === 'games') {
-                  onNavigateSection(target);
-                } else {
-                  onOpenChat();
-                }
+                if (!user) onRequireAuth();
+                else onNavigateSection('wallet');
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-gradient-to-r from-amber-400 to-orange-400 hover:brightness-105 text-slate-950 font-bold text-xs whitespace-nowrap shrink-0 cursor-pointer transition-all"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-yellow-400 via-amber-400 to-orange-500 hover:brightness-105 text-stone-950 font-bold text-xs whitespace-nowrap shrink-0 cursor-pointer transition-all"
             >
-              <span>{pinnedChatMessage.meta.ctaLabel}</span>
-              <ArrowRight className="w-3.5 h-3.5" />
+              <Wallet className="w-4 h-4" />
+              <span>{user ? 'Open Wallets' : 'Sign In'}</span>
             </button>
-          )}
-        </section>
-      )}
-
-      {/* Promotions Review Section */}
-      <section className="space-y-3 animate-fade-up">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-violet-500 dark:text-cyan-400" />
-            <h2 className="font-display text-lg font-bold text-slate-950 dark:text-white">
-              Active Promotions
-            </h2>
           </div>
-          <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
-            {enabledPromos.length > 0
-              ? `${enabledPromos.length} Live Promotion${enabledPromos.length === 1 ? '' : 's'}`
-              : 'Platform Rewards'}
-          </span>
-        </div>
-
-        <div
-          className={`grid gap-4 ${
-            enabledPromos.length > 1 ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'
-          }`}
-        >
-          {enabledPromos.length > 0 ? (
-            enabledPromos.map((banner, index) => {
-              const isAmber = banner.accentColor === 'amber';
-              const isAurora = banner.accentColor === 'aurora';
-              return (
-                <div
-                  key={banner.id}
-                  style={{ animationDelay: `${index * 50}ms` }}
-                  className={`relative overflow-hidden rounded-xl border p-5 flex flex-col justify-between gap-4 valence-card-hover animate-fade-up bg-white dark:bg-[#0E1324] ${
-                    isAmber
-                      ? 'border-amber-500/45 bg-gradient-to-br from-amber-500/[0.06] via-white to-white dark:via-[#0E1324] dark:to-[#0E1324]'
-                      : isAurora
-                        ? 'border-violet-500/45 bg-gradient-to-br from-violet-500/[0.08] via-white to-cyan-500/[0.04] dark:via-[#0E1324] dark:to-[#0F1B2E]'
-                        : 'border-emerald-500/45 bg-gradient-to-br from-emerald-500/[0.07] via-white to-teal-500/[0.04] dark:via-[#0E1324] dark:to-[#0B1B22]'
-                  }`}
-                >
-                  <div className="space-y-2">
-                    <div
-                      className={`text-[11px] font-mono font-bold ${
-                        isAmber
-                          ? 'text-amber-600 dark:text-amber-400'
-                          : isAurora
-                            ? 'text-violet-600 dark:text-violet-400'
-                            : 'text-emerald-600 dark:text-emerald-400'
-                      }`}
-                    >
-                      {banner.badge}
-                    </div>
-                    <h3 className="font-display text-xl font-extrabold text-slate-950 dark:text-white leading-snug">
-                      {banner.title}
-                    </h3>
-                    {banner.subtitle && (
-                      <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                        {banner.subtitle}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200 dark:border-indigo-300/[0.1]">
-                    <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                      {banner.ctaTarget === 'wallet'
-                        ? 'ERC20 & BEP20 Instant Wallets'
-                        : banner.ctaTarget === 'rain'
-                          ? 'Hourly USDT Drops'
-                          : 'Provably Fair Originals'}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!user && banner.ctaTarget === 'wallet') {
-                          onRequireAuth();
-                          return;
-                        }
-                        onNavigateSection(banner.ctaTarget || 'wallet');
-                      }}
-                      className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg font-bold text-xs whitespace-nowrap shrink-0 cursor-pointer transition-all ${
-                        isAmber
-                          ? 'bg-gradient-to-r from-amber-400 to-orange-400 hover:brightness-105 text-slate-950'
-                          : isAurora
-                            ? 'bg-gradient-to-r from-violet-600 to-cyan-500 hover:brightness-110 text-white'
-                            : 'bg-gradient-to-r from-emerald-400 to-teal-400 hover:brightness-105 text-slate-950'
-                      }`}
-                    >
-                      <span>{banner.ctaText || 'Claim Promotion'}</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })
-          ) : (
-            <div className="rounded-xl border border-cyan-500/35 bg-gradient-to-r from-cyan-500/[0.06] via-white to-violet-500/[0.06] dark:via-[#0E1324] dark:to-[#121633] p-5 flex flex-wrap items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="text-[11px] font-mono font-bold text-cyan-600 dark:text-cyan-400">
-                  Hourly Rewards Active
-                </div>
-                <h3 className="font-display text-lg font-extrabold text-slate-950 dark:text-white">
-                  Dual Hourly Rain Pools &amp; Wager Races Running 24/7
-                </h3>
-                <p className="text-xs text-slate-600 dark:text-slate-400">
-                  Hold USDT for Balance Rain or wager on ≥1.20x odds for Wager Rain &amp; Races.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => onNavigateSection('rain')}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-gradient-to-r from-emerald-400 to-cyan-400 hover:brightness-105 text-slate-950 font-bold text-xs cursor-pointer transition-all"
-              >
-                <span>View Pools</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
         </div>
       </section>
 
-      {/* Notices + Live Events + Wager Race Grid */}
-      <section className="grid grid-cols-1 xl:grid-cols-12 gap-5 animate-fade-up">
-        {/* Notices & Live Chat Drops Feed (7 cols) */}
-        <div className="xl:col-span-7 bg-white dark:bg-[#0E1324] border border-slate-200 dark:border-indigo-300/[0.12] rounded-xl p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Megaphone className="w-4 h-4 text-rose-500" />
-              <h2 className="font-display text-base sm:text-lg font-bold text-slate-950 dark:text-white">
-                Notices &amp; Live Chat Events
+      {openFolder === null ? (
+        /* Animated 3D Folders Overview with Hologram Shadows */
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-7 pt-1 animate-fade-up">
+          {/* 1. Casino -> Original Folder */}
+          <section aria-labelledby="folder-casino-heading" className="flex flex-col">
+            <div className="flex items-center justify-between px-1 mb-2.5">
+              <h2
+                id="folder-casino-heading"
+                className="font-display text-sm font-bold text-stone-900 dark:text-white"
+              >
+                1. Casino
               </h2>
-            </div>
-            <button
-              type="button"
-              onClick={onOpenChat}
-              className="text-xs font-semibold text-cyan-600 dark:text-cyan-400 hover:underline cursor-pointer"
-            >
-              Open Live Chat
-            </button>
-          </div>
-
-          {/* Live Coin Drops & Trivia */}
-          {(liveCoinDrops.length > 0 || liveTrivia.length > 0) && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {liveCoinDrops.map((cd) => (
-                <div
-                  key={cd.id}
-                  className="rounded-lg bg-gradient-to-br from-amber-500/10 to-orange-500/[0.03] border border-amber-400/45 p-3.5 space-y-1.5"
-                >
-                  <div className="flex items-center justify-between text-[11px] font-mono font-bold text-amber-600 dark:text-amber-400">
-                    <span className="inline-flex items-center gap-1">
-                      <Coins className="w-3.5 h-3.5" />
-                      Coin Drop
-                    </span>
-                    <span className="tabular-nums">{formatCountdown(cd.endsAt - now)}</span>
-                  </div>
-                  <div className="font-bold text-xs text-slate-950 dark:text-white truncate">
-                    {cd.title} · ${cd.potUsdt.toFixed(2)} USDT
-                  </div>
-                  <button
-                    type="button"
-                    onClick={onOpenChat}
-                    className="text-[11px] font-semibold text-cyan-600 dark:text-cyan-400 hover:underline cursor-pointer"
-                  >
-                    Join in Chat ({cd.participants.length}/{cd.maxParticipants}) →
-                  </button>
-                </div>
-              ))}
-
-              {liveTrivia.map((tr) => (
-                <div
-                  key={tr.id}
-                  className="rounded-lg bg-gradient-to-br from-violet-500/10 to-indigo-500/[0.03] border border-violet-500/45 p-3.5 space-y-1.5"
-                >
-                  <div className="flex items-center justify-between text-[11px] font-mono font-bold text-violet-600 dark:text-violet-400">
-                    <span className="inline-flex items-center gap-1">
-                      <HelpCircle className="w-3.5 h-3.5" />
-                      Live Trivia
-                    </span>
-                    <span className="tabular-nums">{formatCountdown(tr.endsAt - now)}</span>
-                  </div>
-                  <div className="font-bold text-xs text-slate-950 dark:text-white truncate">
-                    Win ${tr.rewardUsdt.toFixed(2)} USDT: {tr.question}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={onOpenChat}
-                    className="text-[11px] font-semibold text-cyan-600 dark:text-cyan-400 hover:underline cursor-pointer"
-                  >
-                    Answer in Chat →
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* Admin Notices Feed */}
-          {adminNotices.length === 0 ? (
-            <div className="rounded-lg bg-slate-50 dark:bg-[#090D1A] border border-slate-200 dark:border-indigo-300/[0.08] p-5 text-center space-y-1">
-              <Bell className="w-5 h-5 text-slate-400 mx-auto" />
-              <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                No recent admin announcements posted.
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                New promotions, maintenance schedules, and coin drop notices posted by Admin appear here immediately.
-              </p>
-            </div>
-          ) : (
-            <div className="divide-y divide-slate-200 dark:divide-indigo-300/[0.08] border border-slate-200 dark:border-indigo-300/[0.1] rounded-lg overflow-hidden">
-              {adminNotices.map((notice) => {
-                const cat =
-                  typeof notice.meta?.category === 'string' ? notice.meta.category : 'info';
-                const catColor =
-                  cat === 'alert'
-                    ? 'text-rose-600 dark:text-rose-400'
-                    : cat === 'maintenance'
-                      ? 'text-amber-600 dark:text-amber-400'
-                      : 'text-cyan-600 dark:text-cyan-400';
-                const NoticeIcon = cat === 'alert' ? AlertTriangle : Megaphone;
-
-                return (
-                  <div
-                    key={notice.id}
-                    className="bg-slate-50/50 dark:bg-[#090D1A] p-3.5 space-y-1"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
-                      <span className={`inline-flex items-center gap-1.5 font-bold capitalize ${catColor}`}>
-                        <NoticeIcon className="w-3.5 h-3.5" />
-                        <span>{cat}</span>
-                      </span>
-                      <span className="text-slate-500 tabular-nums">
-                        {new Date(notice.createdAt).toLocaleString()}
-                      </span>
-                    </div>
-                    {typeof notice.meta?.title === 'string' && (
-                      <div className="font-semibold text-xs sm:text-sm text-slate-950 dark:text-white">
-                        {notice.meta.title}
-                      </div>
-                    )}
-                    <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed break-words">
-                      {notice.text}
-                    </p>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* Live Wager Race & Personal Milestones (5 cols) */}
-        <div className="xl:col-span-5 space-y-4">
-          {/* Wager Race Highlight */}
-          <div className="bg-white dark:bg-[#0E1324] border border-violet-500/35 rounded-xl p-5 space-y-3">
-            <div className="flex items-start justify-between gap-2">
-              <div className="space-y-0.5">
-                <div className="inline-flex items-center gap-1.5 text-xs font-mono font-bold text-violet-600 dark:text-violet-400">
-                  <Trophy className="w-3.5 h-3.5 text-amber-500" />
-                  <span>Wager Race</span>
-                </div>
-                <h3 className="font-display text-base font-bold text-slate-950 dark:text-white">
-                  {liveRace ? liveRace.title : 'No Live Wager Race Right Now'}
-                </h3>
-              </div>
-              {liveRace && (
-                <div className="text-right font-mono tabular-nums">
-                  <div className="text-sm font-extrabold text-amber-600 dark:text-amber-400">
-                    ${liveRace.prizePoolUsdt.toFixed(2)} Pool
-                  </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-end gap-1">
-                    <Clock className="w-3 h-3" />
-                    <span>{formatCountdown(liveRace.endsAt - now)}</span>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {liveRace ? (
-              <>
-                <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                  Min Odd ≥ {liveRace.minOdd.toFixed(2)}x · Payout to{' '}
-                  <span className="uppercase font-semibold text-slate-900 dark:text-white">
-                    {liveRace.walletType}
-                  </span>{' '}
-                  Wallet
-                </div>
-                {topRaceEntries.length === 0 ? (
-                  <div className="rounded-lg bg-slate-50 dark:bg-[#090D1A] border border-slate-200 dark:border-indigo-300/[0.08] p-3 text-xs text-slate-600 dark:text-slate-400">
-                    Race is live — place a qualifying bet to claim #1 on the leaderboard!
-                  </div>
-                ) : (
-                  <div className="divide-y divide-slate-200 dark:divide-indigo-300/[0.08] border border-slate-200 dark:border-indigo-300/[0.1] rounded-lg overflow-hidden">
-                    {topRaceEntries.map((entry, idx) => (
-                      <div
-                        key={entry.userId}
-                        className="flex items-center justify-between gap-2 bg-slate-50/60 dark:bg-[#090D1A] px-3 py-2 text-xs"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="font-mono font-bold text-amber-600 dark:text-amber-400 w-5 shrink-0">
-                            #{idx + 1}
-                          </span>
-                          <PlayerAvatar
-                            username={entry.username}
-                            avatarUrl={entry.avatarUrl}
-                            size="xs"
-                          />
-                          <span className="font-semibold text-slate-900 dark:text-white truncate">
-                            {entry.username}
-                          </span>
-                        </div>
-                        <span className="font-mono tabular-nums font-bold text-cyan-600 dark:text-cyan-400 shrink-0">
-                          {formatUsd(entry.wagerUsd)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </>
-            ) : (
-              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                Admin launches live USDT Wager Races regularly. Top wagerers split the prize pool automatically when the countdown finishes.
-              </p>
-            )}
-
-            <button
-              type="button"
-              onClick={() => onNavigateSection('rain')}
-              className="w-full py-2 rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 hover:brightness-110 text-white font-semibold text-xs cursor-pointer transition-all"
-            >
-              Open Full Leaderboard &amp; Rain Pools →
-            </button>
-          </div>
-
-          {/* Personal Milestones Snapshot */}
-          <div className="bg-white dark:bg-[#0E1324] border border-slate-200 dark:border-indigo-300/[0.12] rounded-xl p-5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-emerald-500" />
-                <h3 className="font-display text-sm font-bold text-slate-950 dark:text-white">
-                  Your Wager Milestones
-                </h3>
-              </div>
-              <span className="text-[11px] font-mono tabular-nums text-slate-500">
-                {activeMilestones.length} active
+              <span className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400 font-semibold">
+                Live
               </span>
             </div>
 
-            {!user ? (
-              <p className="text-xs text-slate-600 dark:text-slate-400">
-                Sign in to track personal wager milestone rewards assigned to your account.
-              </p>
-            ) : activeMilestones.length === 0 ? (
-              <p className="text-xs text-slate-600 dark:text-slate-400">
-                No active custom wager milestones on your account right now.
-              </p>
-            ) : (
-              <div className="space-y-2.5">
-                {activeMilestones.slice(0, 3).map((m) => {
-                  const pct =
-                    m.targetWagerUsd > 0
-                      ? Math.min(100, (m.progressWagerUsd / m.targetWagerUsd) * 100)
-                      : 0;
-                  return (
+            <button
+              type="button"
+              onClick={() => setOpenFolder('original')}
+              className="group relative text-left flex-1 flex flex-col cursor-pointer focus:outline-none folder-stage pt-3"
+            >
+              {/* Volumetric Shadow Hologram Under-Glow */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -bottom-3 inset-x-4 h-12 rounded-full bg-gradient-to-r from-red-600/35 via-amber-400/45 to-orange-500/35 dark:from-red-500/40 dark:via-amber-400/50 dark:to-orange-500/40 blur-2xl opacity-55 group-hover:opacity-95 transition-opacity duration-300"
+              />
+
+              {/* Folder Backplate & Tab */}
+              <div className="relative flex-1 flex flex-col">
+                <div className="inline-flex items-center gap-2 self-start px-4 py-1.5 rounded-t-xl border border-b-0 border-amber-500/35 bg-stone-100 dark:bg-[#221F25] text-[11px] font-mono font-semibold text-amber-700 dark:text-amber-300 transition-colors group-hover:border-amber-400/70 relative z-10">
+                  <Folder className="w-3.5 h-3.5 text-amber-500" />
+                  <span>Original Zone</span>
+                </div>
+
+                {/* Inner Peeking Sheets (slide up when hovering folder) */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-5 left-4 right-10 h-16 rounded-xl border border-amber-400/30 bg-gradient-to-br from-amber-200/70 to-orange-100/50 dark:from-[#2B2520] dark:to-[#1F1A18] folder-sheet-left z-0"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-4 left-8 right-5 h-16 rounded-xl border border-red-400/30 bg-gradient-to-br from-yellow-100/80 to-amber-100/60 dark:from-[#32271D] dark:to-[#241B19] folder-sheet-right z-0"
+                />
+
+                {/* Front Animated Folder Cover + Themed Artwork + Hologram */}
+                <div className="folder-cover-3d relative z-10 flex-1 overflow-hidden rounded-2xl rounded-tl-none border border-stone-200 dark:border-amber-500/35 bg-white dark:bg-[#18171A] flex flex-col justify-between shadow-[0_18px_38px_-18px_rgba(245,158,11,0.38)] group-hover:border-amber-500/75 dark:group-hover:border-amber-400/75 group-hover:shadow-[0_24px_48px_-14px_rgba(245,158,11,0.55)]">
+                  {/* Themed Folder Topic Artwork */}
+                  <div className="relative aspect-[16/9] w-full overflow-hidden bg-[#141316]">
+                    {!failedZoneImgs.original ? (
+                      <img
+                        src={originalZoneImg}
+                        alt="Original Zone crypto casino table with gold chips, crimson cards, and amber dice"
+                        referrerPolicy="no-referrer"
+                        onError={() => markZoneImgFailed('original')}
+                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#231915] via-[#18171A] to-[#111113]">
+                        <CasinoHologramSvg className="w-36 h-28" />
+                      </div>
+                    )}
+
                     <div
-                      key={m.id}
-                      className="rounded-lg bg-slate-50 dark:bg-[#090D1A] border border-slate-200 dark:border-indigo-300/[0.08] p-3 space-y-1.5 text-xs"
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 valence-grid-bg opacity-35 dark:opacity-50 mix-blend-screen"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-amber-400/20 via-orange-400/5 to-transparent animate-hologram-scan"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 bg-gradient-to-t from-white via-white/25 to-black/20 dark:from-[#18171A] dark:via-[#18171A]/30 dark:to-black/25"
+                    />
+
+                    {/* Subtle Projected Hologram Accent */}
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute right-2 top-2 w-24 h-20 opacity-45 group-hover:opacity-90 folder-hologram-proj drop-shadow-[0_8px_14px_rgba(245,158,11,0.45)]"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-slate-900 dark:text-white truncate">
-                          {m.title}
-                        </span>
-                        <span className="font-mono tabular-nums font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
-                          +${m.rewardUsdt.toFixed(2)}
-                        </span>
-                      </div>
-                      <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                        <div
-                          className="h-full bg-gradient-to-r from-emerald-400 via-cyan-400 to-violet-500 transition-all duration-300"
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                        <span>
-                          ${m.progressWagerUsd.toFixed(2)} / ${m.targetWagerUsd.toFixed(2)}
-                        </span>
-                        <span>≥ {m.minOdd.toFixed(2)}x odd</span>
-                      </div>
+                      <CasinoHologramSvg className="w-full h-full" />
                     </div>
-                  );
-                })}
+
+                    <div className="absolute bottom-3 left-5 w-11 h-11 rounded-xl bg-gradient-to-br from-yellow-400 via-amber-400 to-orange-500 text-stone-950 flex items-center justify-center shadow-md transition-transform duration-200 group-hover:scale-105">
+                      <FolderOpen className="w-5 h-5" />
+                    </div>
+                  </div>
+
+                  <div className="relative z-10 flex-1 p-5 sm:p-6 pt-3 flex flex-col justify-between gap-5">
+                    <div className="space-y-1.5">
+                      <h3 className="font-display text-xl font-extrabold text-stone-950 dark:text-white">
+                        Original Zone
+                      </h3>
+                      <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-400 leading-relaxed">
+                        All 10 provably fair originals inside one clean zone.
+                      </p>
+                    </div>
+
+                    <div className="pt-4 border-t border-stone-200 dark:border-amber-500/[0.14] flex items-center justify-between text-xs font-mono">
+                      <span className="inline-flex items-center gap-1.5 text-stone-600 dark:text-stone-300">
+                        <ShieldCheck className="w-3.5 h-3.5 text-amber-500" />
+                        <span className="tabular-nums">10 Games</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-yellow-400 via-amber-400 to-orange-500 group-hover:brightness-105 text-stone-950 font-sans font-bold text-xs shadow-xs transition-all">
+                        <span>Open</span>
+                        <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                      </span>
+                    </div>
+                  </div>
+                </div>
               </div>
-            )}
-          </div>
-        </div>
-      </section>
+            </button>
+          </section>
 
-      {/* Originals Game Shortcuts Grid */}
-      <section className="space-y-3 animate-fade-up">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Gamepad2 className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
-            <h2 className="font-display text-lg font-bold text-slate-950 dark:text-white">
-              Originals Collection
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={() => onNavigateSection('games')}
-            className="text-xs font-semibold text-cyan-600 dark:text-cyan-400 hover:underline cursor-pointer"
-          >
-            Open Full Arcade →
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
-          {GAME_SHORTCUT_CARDS.map((g, idx) => {
-            const Icon = g.icon;
-            const edge =
-              rainConfig.gameHouseEdges?.[g.id] ?? DEFAULT_HOME_HOUSE_EDGES[g.id];
-            const rtpLabel = `${(100 - edge).toFixed(1)}% RTP`;
-            const isPaused = Boolean(siteSettings?.disabledGames?.includes(g.id));
-            return (
-              <button
-                key={g.id}
-                type="button"
-                style={{ animationDelay: `${idx * 35}ms` }}
-                disabled={isPaused && !user?.isAdmin}
-                onClick={() => onLaunchGame(g.id)}
-                className={`group text-left rounded-xl border border-slate-200 dark:border-indigo-300/[0.12] bg-white dark:bg-[#0E1324] ${g.hoverBorder} p-4 flex flex-col justify-between gap-3 valence-card-hover animate-fade-up ${
-                  isPaused && !user?.isAdmin ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
-                }`}
+          {/* 2. Skill Game Zone (Coming Soon) */}
+          <section aria-labelledby="folder-skill-heading" className="flex flex-col">
+            <div className="flex items-center justify-between px-1 mb-2.5">
+              <h2
+                id="folder-skill-heading"
+                className="font-display text-sm font-bold text-stone-900 dark:text-white"
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div
-                    className={`w-9 h-9 rounded-lg ${g.iconBg} flex items-center justify-center transition-transform duration-200 group-hover:scale-110`}
-                  >
-                    <Icon className="w-4 h-4" />
-                  </div>
-                  <span
-                    className={`font-mono tabular-nums text-[11px] font-semibold ${
-                      isPaused
-                        ? 'text-amber-600 dark:text-amber-400'
-                        : 'text-slate-500 dark:text-slate-400'
-                    }`}
-                  >
-                    {isPaused ? 'Paused' : rtpLabel}
-                  </span>
+                2. Skill Game Zone
+              </h2>
+              <span className="text-[11px] font-mono text-amber-600 dark:text-amber-400 font-semibold">
+                Coming Soon
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setOpenFolder('skill')}
+              className="group relative text-left flex-1 flex flex-col cursor-pointer focus:outline-none folder-stage pt-3"
+            >
+              {/* Volumetric Shadow Hologram Under-Glow */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -bottom-3 inset-x-4 h-12 rounded-full bg-gradient-to-r from-amber-400/30 via-cyan-400/35 to-amber-500/30 dark:from-amber-400/35 dark:via-cyan-400/40 dark:to-amber-500/35 blur-2xl opacity-45 group-hover:opacity-90 transition-opacity duration-300"
+              />
+
+              <div className="relative flex-1 flex flex-col">
+                {/* Folder Tab */}
+                <div className="inline-flex items-center gap-2 self-start px-4 py-1.5 rounded-t-xl border border-b-0 border-stone-200 dark:border-amber-500/25 bg-stone-100 dark:bg-[#1E1C21] text-[11px] font-mono font-semibold text-stone-700 dark:text-stone-300 transition-colors group-hover:border-cyan-400/50 relative z-10">
+                  <Folder className="w-3.5 h-3.5 text-amber-500/90" />
+                  <span>Skill Game Zone</span>
                 </div>
 
-                <div>
-                  <div className="font-display text-sm font-bold text-slate-950 dark:text-white flex items-center justify-between">
-                    <span>{g.name}</span>
-                    <ArrowRight className="w-3.5 h-3.5 opacity-50 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all" />
+                {/* Inner Peeking Sheets */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-5 left-4 right-10 h-16 rounded-xl border border-cyan-400/25 bg-gradient-to-br from-cyan-100/60 to-amber-100/40 dark:from-[#1B262B] dark:to-[#1E1C21] folder-sheet-left z-0"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-4 left-8 right-5 h-16 rounded-xl border border-amber-400/25 bg-gradient-to-br from-amber-100/60 to-stone-100/50 dark:from-[#262119] dark:to-[#1D1B20] folder-sheet-right z-0"
+                />
+
+                {/* Front Animated Folder Cover + Themed Artwork + Hologram */}
+                <div className="folder-cover-3d relative z-10 flex-1 overflow-hidden rounded-2xl rounded-tl-none border border-stone-200 dark:border-amber-500/[0.22] bg-white dark:bg-[#18171A] flex flex-col justify-between shadow-[0_18px_36px_-18px_rgba(34,211,238,0.28)] group-hover:border-cyan-500/55 dark:group-hover:border-cyan-400/55 group-hover:shadow-[0_24px_46px_-14px_rgba(34,211,238,0.42)]">
+                  {/* Themed Folder Topic Artwork */}
+                  <div className="relative aspect-[16/9] w-full overflow-hidden bg-[#141316]">
+                    {!failedZoneImgs.skill ? (
+                      <img
+                        src={skillZoneImg}
+                        alt="Skill Game Zone tactical obsidian and gold chess strategy board"
+                        referrerPolicy="no-referrer"
+                        onError={() => markZoneImgFailed('skill')}
+                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#162025] via-[#18171A] to-[#111113]">
+                        <SkillHologramSvg className="w-36 h-28" />
+                      </div>
+                    )}
+
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 valence-grid-bg opacity-30 dark:opacity-45 mix-blend-screen"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-cyan-400/15 via-amber-400/5 to-transparent animate-hologram-scan"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 bg-gradient-to-t from-white via-white/25 to-black/20 dark:from-[#18171A] dark:via-[#18171A]/30 dark:to-black/25"
+                    />
+
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute right-2 top-2 w-24 h-20 opacity-45 group-hover:opacity-90 folder-hologram-proj drop-shadow-[0_8px_14px_rgba(34,211,238,0.4)]"
+                    >
+                      <SkillHologramSvg className="w-full h-full" />
+                    </div>
+
+                    <div className="absolute bottom-3 left-5 w-11 h-11 rounded-xl bg-white/90 dark:bg-[#221F25]/95 border border-amber-500/35 text-amber-600 dark:text-amber-400 flex items-center justify-center shadow-md backdrop-blur-xs transition-transform duration-200 group-hover:scale-105">
+                      <Swords className="w-5 h-5" />
+                    </div>
                   </div>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 leading-snug line-clamp-2">
-                    {g.tagline}
-                  </p>
+
+                  <div className="relative z-10 flex-1 p-5 sm:p-6 pt-3 flex flex-col justify-between gap-5">
+                    <div className="space-y-1.5">
+                      <h3 className="font-display text-xl font-extrabold text-stone-950 dark:text-white">
+                        Skill Game Zone
+                      </h3>
+                      <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-400 leading-relaxed">
+                        Head-to-head strategy matches and bracketed skill competitions.
+                      </p>
+                    </div>
+
+                    <div className="pt-4 border-t border-stone-200 dark:border-amber-500/[0.12] flex items-center justify-between text-xs font-mono text-stone-500 dark:text-stone-400">
+                      <span>PvP Lobbies</span>
+                      <span className="inline-flex items-center gap-1.5 text-amber-600 dark:text-amber-400 font-semibold">
+                        <Clock className="w-3.5 h-3.5" />
+                        <span>Coming Soon</span>
+                      </span>
+                    </div>
+                  </div>
                 </div>
-              </button>
-            );
-          })}
+              </div>
+            </button>
+          </section>
+
+          {/* 3. Sports Book Zone (Coming Soon) */}
+          <section aria-labelledby="folder-sports-heading" className="flex flex-col">
+            <div className="flex items-center justify-between px-1 mb-2.5">
+              <h2
+                id="folder-sports-heading"
+                className="font-display text-sm font-bold text-stone-900 dark:text-white"
+              >
+                3. Sports Book Zone
+              </h2>
+              <span className="text-[11px] font-mono text-orange-600 dark:text-orange-400 font-semibold">
+                Coming Soon
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setOpenFolder('sports')}
+              className="group relative text-left flex-1 flex flex-col cursor-pointer focus:outline-none folder-stage pt-3"
+            >
+              {/* Volumetric Shadow Hologram Under-Glow */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -bottom-3 inset-x-4 h-12 rounded-full bg-gradient-to-r from-red-600/35 via-orange-500/40 to-amber-400/30 dark:from-red-500/40 dark:via-orange-500/45 dark:to-amber-400/35 blur-2xl opacity-45 group-hover:opacity-90 transition-opacity duration-300"
+              />
+
+              <div className="relative flex-1 flex flex-col">
+                {/* Folder Tab */}
+                <div className="inline-flex items-center gap-2 self-start px-4 py-1.5 rounded-t-xl border border-b-0 border-stone-200 dark:border-orange-500/25 bg-stone-100 dark:bg-[#221B1B] text-[11px] font-mono font-semibold text-stone-700 dark:text-stone-300 transition-colors group-hover:border-orange-400/55 relative z-10">
+                  <Folder className="w-3.5 h-3.5 text-orange-500/90" />
+                  <span>Sports Book Zone</span>
+                </div>
+
+                {/* Inner Peeking Sheets */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-5 left-4 right-10 h-16 rounded-xl border border-red-400/25 bg-gradient-to-br from-red-100/60 to-orange-100/40 dark:from-[#2A191A] dark:to-[#1F1718] folder-sheet-left z-0"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-4 left-8 right-5 h-16 rounded-xl border border-orange-400/25 bg-gradient-to-br from-orange-100/60 to-amber-100/50 dark:from-[#2B1F18] dark:to-[#1F1A17] folder-sheet-right z-0"
+                />
+
+                {/* Front Animated Folder Cover + Themed Artwork + Hologram */}
+                <div className="folder-cover-3d relative z-10 flex-1 overflow-hidden rounded-2xl rounded-tl-none border border-stone-200 dark:border-orange-500/[0.22] bg-white dark:bg-[#18171A] flex flex-col justify-between shadow-[0_18px_36px_-18px_rgba(234,88,12,0.32)] group-hover:border-orange-500/60 dark:group-hover:border-orange-400/60 group-hover:shadow-[0_24px_46px_-14px_rgba(234,88,12,0.48)]">
+                  {/* Themed Folder Topic Artwork */}
+                  <div className="relative aspect-[16/9] w-full overflow-hidden bg-[#141316]">
+                    {!failedZoneImgs.sports ? (
+                      <img
+                        src={sportsZoneImg}
+                        alt="Sports Book Zone illuminated night stadium and golden championship trophy"
+                        referrerPolicy="no-referrer"
+                        onError={() => markZoneImgFailed('sports')}
+                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#271614] via-[#18171A] to-[#111113]">
+                        <SportsHologramSvg className="w-36 h-28" />
+                      </div>
+                    )}
+
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 valence-grid-bg opacity-30 dark:opacity-45 mix-blend-screen"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-orange-500/15 via-red-500/5 to-transparent animate-hologram-scan"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 bg-gradient-to-t from-white via-white/25 to-black/20 dark:from-[#18171A] dark:via-[#18171A]/30 dark:to-black/25"
+                    />
+
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute right-2 top-2 w-24 h-20 opacity-45 group-hover:opacity-90 folder-hologram-proj drop-shadow-[0_8px_14px_rgba(234,88,12,0.45)]"
+                    >
+                      <SportsHologramSvg className="w-full h-full" />
+                    </div>
+
+                    <div className="absolute bottom-3 left-5 w-11 h-11 rounded-xl bg-white/90 dark:bg-[#241B1A]/95 border border-red-500/35 text-red-600 dark:text-orange-400 flex items-center justify-center shadow-md backdrop-blur-xs transition-transform duration-200 group-hover:scale-105">
+                      <Trophy className="w-5 h-5" />
+                    </div>
+                  </div>
+
+                  <div className="relative z-10 flex-1 p-5 sm:p-6 pt-3 flex flex-col justify-between gap-5">
+                    <div className="space-y-1.5">
+                      <h3 className="font-display text-xl font-extrabold text-stone-950 dark:text-white">
+                        Sports Book Zone
+                      </h3>
+                      <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-400 leading-relaxed">
+                        Pre-match and live in-play markets across global sports and esports.
+                      </p>
+                    </div>
+
+                    <div className="pt-4 border-t border-stone-200 dark:border-amber-500/[0.12] flex items-center justify-between text-xs font-mono text-stone-500 dark:text-stone-400">
+                      <span>Global Markets</span>
+                      <span className="inline-flex items-center gap-1.5 text-orange-600 dark:text-orange-400 font-semibold">
+                        <Clock className="w-3.5 h-3.5" />
+                        <span>Coming Soon</span>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </button>
+          </section>
         </div>
-      </section>
+      ) : openFolder === 'original' ? (
+        /* Animated Open Folder View: Casino / Original */
+        <section className="relative overflow-hidden rounded-2xl border border-stone-200 dark:border-amber-500/30 bg-white dark:bg-[#18171A] p-5 sm:p-6 space-y-5 animate-folder-open shadow-[0_24px_60px_-22px_rgba(245,158,11,0.32)]">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-20 right-6 w-72 h-56 opacity-20 dark:opacity-30 folder-hologram-proj"
+          >
+            <CasinoHologramSvg className="w-full h-full" />
+          </div>
+
+          <div className="relative z-10 flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-stone-200 dark:border-amber-500/[0.14]">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setOpenFolder(null)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 dark:bg-[#221F25] dark:hover:bg-[#2C2830] border border-stone-200 dark:border-amber-500/[0.15] text-xs font-semibold text-stone-800 dark:text-stone-200 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Back to Zones</span>
+              </button>
+
+              <div className="flex items-center gap-2">
+                <FolderOpen className="w-4 h-4 text-amber-500 shrink-0" />
+                <div className="flex items-center gap-1.5 text-sm font-display font-bold text-stone-950 dark:text-white">
+                  <span className="text-stone-500 dark:text-stone-400 font-normal">Casino /</span>
+                  <span>Original Zone</span>
+                </div>
+              </div>
+            </div>
+
+            <span className="text-xs font-mono text-stone-500 dark:text-stone-400 tabular-nums">
+              {ORIGINAL_CASINO_GAMES.length} Provably Fair Games
+            </span>
+          </div>
+
+          <div className="relative z-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
+            {ORIGINAL_CASINO_GAMES.map((g, idx) => {
+              const Icon = g.icon;
+              const edge =
+                rainConfig.gameHouseEdges?.[g.id] ?? DEFAULT_HOME_HOUSE_EDGES[g.id];
+              const rtpLabel = `${(100 - edge).toFixed(1)}% RTP`;
+              const isPaused = Boolean(siteSettings?.disabledGames?.includes(g.id));
+
+              return (
+                <button
+                  key={g.id}
+                  type="button"
+                  style={{ animationDelay: `${idx * 35}ms` }}
+                  disabled={isPaused && !user?.isAdmin}
+                  onClick={() => onLaunchGame(g.id)}
+                  className={`group text-left rounded-xl border border-stone-200 dark:border-amber-500/[0.14] bg-stone-50/75 dark:bg-[#111113] hover:border-amber-500/55 dark:hover:border-amber-400/55 p-4 flex flex-col justify-between gap-4 valence-card-hover animate-folder-item transition-colors ${
+                    isPaused && !user?.isAdmin ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div
+                      className={`w-9 h-9 rounded-lg ${g.iconBg} flex items-center justify-center transition-transform duration-200 group-hover:scale-105`}
+                    >
+                      <Icon className="w-4 h-4" />
+                    </div>
+                    <span
+                      className={`font-mono tabular-nums text-[11px] font-medium ${
+                        isPaused
+                          ? 'text-red-600 dark:text-red-400'
+                          : 'text-stone-500 dark:text-stone-400'
+                      }`}
+                    >
+                      {isPaused ? 'Paused' : rtpLabel}
+                    </span>
+                  </div>
+
+                  <div>
+                    <div className="font-display text-sm font-bold text-stone-950 dark:text-white flex items-center justify-between gap-2">
+                      <span className="truncate">{g.name}</span>
+                      <ArrowRight className="w-3.5 h-3.5 text-stone-400 group-hover:text-amber-500 group-hover:translate-x-0.5 transition-all shrink-0" />
+                    </div>
+                    <p className="text-xs text-stone-600 dark:text-stone-400 mt-1 leading-snug line-clamp-2">
+                      {g.tagline}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      ) : (
+        /* Animated Open Folder View: Skill Games or Sports Book (Coming Soon) */
+        <section className="relative overflow-hidden rounded-2xl border border-stone-200 dark:border-amber-500/25 bg-white dark:bg-[#18171A] p-6 sm:p-8 space-y-6 animate-folder-open">
+          <div className="relative z-10 flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-stone-200 dark:border-amber-500/[0.12]">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setOpenFolder(null)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 dark:bg-[#221F25] dark:hover:bg-[#2C2830] border border-stone-200 dark:border-amber-500/[0.15] text-xs font-semibold text-stone-800 dark:text-stone-200 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Back to Zones</span>
+              </button>
+
+              <div className="flex items-center gap-2">
+                <FolderOpen className="w-4 h-4 text-amber-500 shrink-0" />
+                <span className="text-sm font-display font-bold text-stone-950 dark:text-white">
+                  {openFolder === 'skill' ? '2. Skill Game Zone' : '3. Sports Book Zone'}
+                </span>
+              </div>
+            </div>
+
+            <span className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-amber-600 dark:text-amber-400">
+              <Clock className="w-3.5 h-3.5" />
+              <span>Coming Soon</span>
+            </span>
+          </div>
+
+          <div className="relative z-10 flex flex-col md:flex-row items-center justify-between gap-8 py-4">
+            <div className="space-y-3 max-w-lg text-center md:text-left">
+              <h3 className="font-display text-2xl font-extrabold text-stone-950 dark:text-white">
+                {openFolder === 'skill'
+                  ? 'Skill Game Zone Coming Soon'
+                  : 'Sports Book Zone Coming Soon'}
+              </h3>
+              <p className="text-sm text-stone-600 dark:text-stone-400 leading-relaxed">
+                {openFolder === 'skill'
+                  ? 'Competitive head-to-head strategy lobbies, skill ratings, and bracketed USDT tournaments are currently being built for this zone.'
+                  : 'Pre-match and live in-play odds across football, basketball, tennis, and esports with instant 3-wallet USDT settlement will launch in this zone soon.'}
+              </p>
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={() => setOpenFolder('original')}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-yellow-400 via-amber-400 to-orange-500 hover:brightness-105 text-stone-950 font-bold text-xs cursor-pointer transition-all"
+                >
+                  <FolderOpen className="w-4 h-4" />
+                  <span>Open Original Zone</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="w-full md:w-80 aspect-[16/9] shrink-0 relative rounded-xl overflow-hidden border border-stone-200 dark:border-amber-500/25 bg-[#141316] shadow-[0_18px_36px_-14px_rgba(245,158,11,0.35)]">
+              {openFolder === 'skill' ? (
+                !failedZoneImgs.skill ? (
+                  <img
+                    src={skillZoneImg}
+                    alt="Skill Game Zone obsidian and gold chess strategy board"
+                    referrerPolicy="no-referrer"
+                    onError={() => markZoneImgFailed('skill')}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center">
+                    <SkillHologramSvg className="w-40 h-32" />
+                  </div>
+                )
+              ) : !failedZoneImgs.sports ? (
+                <img
+                  src={sportsZoneImg}
+                  alt="Sports Book Zone illuminated night stadium and golden trophy"
+                  referrerPolicy="no-referrer"
+                  onError={() => markZoneImgFailed('sports')}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center">
+                  <SportsHologramSvg className="w-40 h-32" />
+                </div>
+              )}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent"
+              />
+            </div>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

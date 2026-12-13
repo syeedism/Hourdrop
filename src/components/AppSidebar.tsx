@@ -262,18 +262,22 @@ export function AppSidebar({
         <div
           className={`flex items-center ${
             isMini ? 'justify-center px-2' : 'justify-between px-3.5'
-          } py-3 border-b border-slate-200/80 dark:border-indigo-300/[0.1]`}
+          } py-3 border-b border-stone-200/80 dark:border-amber-500/[0.12]`}
         >
           {!isMini && (
             <div className="flex items-center gap-2 min-w-0">
-              <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-emerald-400 via-cyan-400 to-violet-500 text-slate-950 font-display font-extrabold text-sm flex items-center justify-center shadow-sm shrink-0">
-                {(siteSettings?.siteName || 'Valence').trim().charAt(0).toUpperCase() || 'V'}
+              <span className="w-7 h-7 rounded-lg bg-[#19191B] border border-amber-400/45 overflow-hidden flex items-center justify-center shadow-sm shrink-0">
+                <img
+                  src="/assets/aistudio/1797083378671_bf045f2e.jpg"
+                  alt={`${siteSettings?.siteName || 'Valence'} Hub`}
+                  className="w-full h-full object-cover scale-[1.12]"
+                />
               </span>
               <div className="min-w-0">
-                <div className="font-display font-bold text-xs tracking-wide text-slate-900 dark:text-white truncate">
+                <div className="font-display font-bold text-xs tracking-wide text-stone-900 dark:text-white truncate">
                   {siteSettings?.siteName || 'Valence'} Hub
                 </div>
-                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                <div className="text-[10px] text-stone-500 dark:text-stone-400 truncate">
                   Games &amp; Controls
                 </div>
               </div>
@@ -284,7 +288,7 @@ export function AppSidebar({
             <button
               type="button"
               onClick={onCloseMobile}
-              className="p-1.5 rounded-lg bg-slate-100 dark:bg-[#141A31] text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+              className="p-1.5 rounded-lg bg-stone-100 dark:bg-[#221F26] text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white cursor-pointer"
               aria-label="Close sidebar"
             >
               <X className="w-4 h-4" />
@@ -293,7 +297,7 @@ export function AppSidebar({
             <button
               type="button"
               onClick={onToggleCollapse}
-              className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#12182D] dark:hover:bg-[#1A223D] border border-slate-200 dark:border-indigo-300/[0.12] text-slate-600 dark:text-slate-300 cursor-pointer transition-colors"
+              className="p-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 dark:bg-[#1F1D22] dark:hover:bg-[#28252C] border border-stone-200 dark:border-amber-500/[0.15] text-stone-600 dark:text-stone-300 cursor-pointer transition-colors"
               title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
               aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             >
@@ -331,7 +335,7 @@ export function AppSidebar({
                   } py-2.5 rounded-xl border text-xs font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer ${
                     active
                       ? `${item.activeClass} shadow-xs`
-                      : 'border-transparent text-slate-700 dark:text-slate-300 hover:bg-slate-100/90 dark:hover:bg-[#141B32] hover:text-slate-950 dark:hover:text-white hover:translate-x-0.5'
+                      : 'border-transparent text-slate-700 dark:text-slate-300 hover:bg-slate-100/90 dark:hover:bg-[#221F25] hover:text-slate-950 dark:hover:text-white hover:translate-x-0.5'
                   }`}
                 >
                   <span className="flex items-center gap-2.5 min-w-0">
@@ -378,7 +382,7 @@ export function AppSidebar({
                   } py-1.5 rounded-xl border text-xs font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer ${
                     active
                       ? `${game.activeTone} shadow-xs`
-                      : 'border-transparent text-slate-700 dark:text-slate-300 hover:bg-slate-100/90 dark:hover:bg-[#141B32] hover:text-slate-950 dark:hover:text-white hover:translate-x-0.5'
+                      : 'border-transparent text-slate-700 dark:text-slate-300 hover:bg-slate-100/90 dark:hover:bg-[#221F25] hover:text-slate-950 dark:hover:text-white hover:translate-x-0.5'
                   } ${isPaused ? 'opacity-55' : ''}`}
                 >
                   <span className="flex items-center gap-2.5 min-w-0">
@@ -406,7 +410,7 @@ export function AppSidebar({
           </div>
 
           {/* Quick Actions */}
-          <div className="space-y-1 pt-1 border-t border-slate-200/80 dark:border-indigo-300/[0.1]">
+          <div className="space-y-1 pt-1 border-t border-stone-200/80 dark:border-amber-500/[0.12]">
             {!isMini && (
               <div className="px-2 pb-1 text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 Quick Tools
@@ -421,9 +425,9 @@ export function AppSidebar({
               }}
               className={`w-full flex items-center ${
                 isMini ? 'justify-center px-2' : 'gap-2.5 px-3'
-              } py-2 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#141B32] whitespace-nowrap cursor-pointer transition-colors`}
+              } py-2 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#221F25] whitespace-nowrap cursor-pointer transition-colors`}
             >
-              <Scale className="w-4 h-4 text-indigo-500 dark:text-indigo-400 shrink-0" />
+              <Scale className="w-4 h-4 text-amber-500 dark:text-amber-400 shrink-0" />
               {!isMini && <span>Provably Fair</span>}
             </button>
             {user && !user.isAdmin && (
@@ -468,32 +472,32 @@ export function AppSidebar({
         </div>
 
         {/* Bottom Theme Switcher & Account Summary */}
-        <div className="p-3 border-t border-slate-200/80 dark:border-indigo-300/[0.1] bg-gradient-to-br from-slate-50 via-white to-cyan-50/40 dark:from-[#0A0E1B] dark:via-[#0E1324] dark:to-[#10182E] space-y-2.5">
+        <div className="p-3 border-t border-stone-200/80 dark:border-amber-500/[0.12] bg-gradient-to-br from-stone-50 via-white to-amber-50/40 dark:from-[#141316] dark:via-[#18171A] dark:to-[#1F1A17] space-y-2.5">
           {onToggleTheme && (
             isMini ? (
               <button
                 type="button"
                 onClick={onToggleTheme}
                 title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-                className="w-full py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-[#141B32] dark:hover:bg-[#1B2442] border border-slate-200 dark:border-indigo-300/[0.14] flex items-center justify-center text-slate-700 dark:text-cyan-300 cursor-pointer transition-colors"
+                className="w-full py-2 rounded-xl bg-stone-100 hover:bg-stone-200 dark:bg-[#221F25] dark:hover:bg-[#2B2730] border border-stone-200 dark:border-amber-500/[0.16] flex items-center justify-center text-stone-700 dark:text-amber-300 cursor-pointer transition-colors"
               >
-                {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-indigo-600" />}
+                {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-orange-600" />}
               </button>
             ) : (
               <button
                 type="button"
                 onClick={onToggleTheme}
-                className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-100/90 hover:bg-slate-200/80 dark:bg-[#141B32] dark:hover:bg-[#1B2442] border border-slate-200 dark:border-indigo-300/[0.12] text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer transition-colors"
+                className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-stone-100/90 hover:bg-stone-200/80 dark:bg-[#221F25] dark:hover:bg-[#2B2730] border border-stone-200 dark:border-amber-500/[0.15] text-xs font-semibold text-stone-800 dark:text-stone-200 cursor-pointer transition-colors"
               >
                 <span className="flex items-center gap-2">
                   {theme === 'dark' ? (
-                    <Moon className="w-3.5 h-3.5 text-cyan-400" />
+                    <Moon className="w-3.5 h-3.5 text-amber-400" />
                   ) : (
-                    <Sun className="w-3.5 h-3.5 text-amber-500" />
+                    <Sun className="w-3.5 h-3.5 text-orange-500" />
                   )}
-                  <span>{theme === 'dark' ? 'Spectrum Dark' : 'Prism Light'}</span>
+                  <span>{theme === 'dark' ? 'Obsidian Ember' : 'Warm Parchment'}</span>
                 </span>
-                <span className="text-[10px] font-mono text-cyan-600 dark:text-cyan-400">
+                <span className="text-[10px] font-mono text-amber-600 dark:text-amber-400">
                   Switch
                 </span>
               </button>
@@ -504,8 +508,8 @@ export function AppSidebar({
             user ? (
               <div className="space-y-1.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">Main Wallet</span>
-                  <span className="font-mono tabular-nums font-bold text-emerald-600 dark:text-emerald-400">
+                  <span className="text-[11px] text-stone-500 dark:text-stone-400">Main Wallet</span>
+                  <span className="font-mono tabular-nums font-bold text-amber-600 dark:text-amber-400">
                     {formatUsd(user.totalBalanceUsd)}
                   </span>
                 </div>
@@ -523,7 +527,7 @@ export function AppSidebar({
                   onRequireAuth();
                   if (isMobileDrawer) onCloseMobile();
                 }}
-                className="w-full py-2 rounded-xl bg-gradient-to-r from-emerald-400 via-cyan-400 to-sky-400 hover:brightness-105 text-slate-950 font-bold text-xs cursor-pointer shadow-sm"
+                className="w-full py-2 rounded-xl bg-gradient-to-r from-yellow-400 via-amber-400 to-orange-500 hover:brightness-105 text-stone-950 font-bold text-xs cursor-pointer shadow-sm"
               >
                 Sign In to Play
               </button>
@@ -538,7 +542,7 @@ export function AppSidebar({
     <>
       {/* Desktop Docked Collapsible Rail */}
       <aside
-        className={`hidden md:flex flex-col shrink-0 sticky top-[59px] h-[calc(100dvh-59px)] bg-white/95 dark:bg-[#0B0F1E]/95 backdrop-blur border-r border-slate-200 dark:border-indigo-300/[0.1] transition-[width] duration-200 z-30 ${
+        className={`hidden md:flex flex-col shrink-0 sticky top-[59px] h-[calc(100dvh-59px)] bg-white/95 dark:bg-[#151417]/95 backdrop-blur border-r border-stone-200 dark:border-amber-500/[0.14] transition-[width] duration-200 z-30 ${
           collapsed ? 'w-[64px]' : 'w-[216px] xl:w-[232px]'
         }`}
       >
@@ -549,10 +553,10 @@ export function AppSidebar({
       {mobileOpen && (
         <div className="md:hidden fixed inset-0 z-50 flex">
           <div
-            className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs"
+            className="fixed inset-0 bg-stone-950/65 backdrop-blur-xs"
             onClick={onCloseMobile}
           />
-          <aside className="relative w-[272px] max-w-[85vw] h-full bg-white dark:bg-[#0B0F1E] border-r border-slate-200 dark:border-indigo-300/[0.1] shadow-2xl z-10">
+          <aside className="relative w-[272px] max-w-[85vw] h-full bg-white dark:bg-[#151417] border-r border-stone-200 dark:border-amber-500/[0.14] shadow-2xl z-10">
             {renderContent(true)}
           </aside>
         </div>

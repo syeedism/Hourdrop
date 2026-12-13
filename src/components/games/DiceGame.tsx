@@ -10,6 +10,8 @@ interface DiceGameProps {
   user: ClientUser | null;
   rates: RainConfig['rates'];
   houseEdge?: number;
+  walletType?: WalletType;
+  onWalletTypeChange?: (w: WalletType) => void;
   onUserUpdate: (u: ClientUser) => void;
   onBetCompleted: (b: BetRecord) => void;
   onRequireAuth: () => void;
@@ -19,11 +21,15 @@ export function DiceGame({
   user,
   rates,
   houseEdge = 1,
+  walletType: controlledWalletType,
+  onWalletTypeChange,
   onUserUpdate,
   onBetCompleted,
   onRequireAuth,
 }: DiceGameProps) {
-  const [walletType, setWalletType] = useState<WalletType>('main');
+  const [internalWalletType, setInternalWalletType] = useState<WalletType>('main');
+  const walletType = controlledWalletType ?? internalWalletType;
+  const setWalletType = onWalletTypeChange ?? setInternalWalletType;
   const [betAmount, setBetAmount] = useState('10.0000');
   const [mode, setMode] = useState<'over' | 'under'>('over');
   const [target, setTarget] = useState(50.0);
@@ -101,7 +107,7 @@ export function DiceGame({
     <div className="flex flex-col gap-3.5">
       {/* Top Compact Graphic Neon Spectrum Dice Arena */}
       <div
-        className={`rounded-2xl border border-slate-200 dark:border-indigo-300/[0.12] p-4 sm:p-5 flex flex-col justify-between gap-4 relative overflow-hidden bg-white dark:bg-[#0E1324] ${
+        className={`rounded-2xl border border-slate-200 dark:border-amber-500/[0.14] p-4 sm:p-5 flex flex-col justify-between gap-4 relative overflow-hidden bg-white dark:bg-[#18171A] ${
           lastRoll && !loading && !lastRoll.won ? 'animate-board-shake' : ''
         }`}
       >
@@ -216,7 +222,7 @@ export function DiceGame({
               <span>75</span>
               <span>100</span>
             </div>
-            <div className="h-3.5 rounded-full overflow-hidden flex bg-slate-200 dark:bg-[#090D1A] border-2 border-slate-300 dark:border-indigo-300/[0.12] shadow-inner">
+            <div className="h-3.5 rounded-full overflow-hidden flex bg-slate-200 dark:bg-[#111113] border-2 border-slate-300 dark:border-amber-500/[0.14] shadow-inner">
               {mode === 'under' ? (
                 <>
                   <div
@@ -261,7 +267,7 @@ export function DiceGame({
           </div>
 
           <div className="grid grid-cols-3 gap-2.5">
-            <div className="bg-slate-50 dark:bg-[#090D1A] border border-cyan-500/35 rounded-xl p-2.5">
+            <div className="bg-slate-50 dark:bg-[#111113] border border-cyan-500/35 rounded-xl p-2.5">
               <label className="block text-[10px] text-slate-600 dark:text-slate-400 mb-0.5">
                 Target ({mode === 'over' ? '>' : '<'})
               </label>
@@ -275,13 +281,13 @@ export function DiceGame({
                 className="w-full bg-transparent font-mono tabular-nums text-sm font-bold text-slate-900 dark:text-white focus:outline-none"
               />
             </div>
-            <div className="bg-slate-50 dark:bg-[#090D1A] border border-slate-200 dark:border-indigo-300/[0.1] rounded-xl p-2.5">
+            <div className="bg-slate-50 dark:bg-[#111113] border border-slate-200 dark:border-amber-500/[0.12] rounded-xl p-2.5">
               <span className="block text-[10px] text-slate-600 dark:text-slate-400 mb-0.5">Multiplier</span>
               <span className="font-mono tabular-nums text-sm text-cyan-600 dark:text-cyan-400 font-bold">
                 {multiplier.toFixed(4)}x
               </span>
             </div>
-            <div className="bg-slate-50 dark:bg-[#090D1A] border border-slate-200 dark:border-indigo-300/[0.1] rounded-xl p-2.5">
+            <div className="bg-slate-50 dark:bg-[#111113] border border-slate-200 dark:border-amber-500/[0.12] rounded-xl p-2.5">
               <span className="block text-[10px] text-slate-600 dark:text-slate-400 mb-0.5">Win Chance</span>
               <span className="font-mono tabular-nums text-sm font-bold text-emerald-600 dark:text-emerald-400">
                 {winChance.toFixed(2)}%
@@ -292,7 +298,7 @@ export function DiceGame({
       </div>
 
       {/* Bottom Game Control Panel */}
-      <div className="bg-white dark:bg-[#0E1324] border border-slate-200 dark:border-indigo-300/[0.12] rounded-2xl p-3.5 sm:p-4">
+      <div className="bg-white dark:bg-[#18171A] border border-slate-200 dark:border-amber-500/[0.14] rounded-2xl p-3.5 sm:p-4">
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_210px] gap-3.5 items-end">
           <BetControls
             user={user}
@@ -306,7 +312,7 @@ export function DiceGame({
           />
 
           <div className="space-y-2">
-            <div className="grid grid-cols-2 gap-1.5 bg-slate-100 dark:bg-[#090D1A] p-1 rounded-xl border border-slate-200 dark:border-indigo-300/[0.1]">
+            <div className="grid grid-cols-2 gap-1.5 bg-slate-100 dark:bg-[#111113] p-1 rounded-xl border border-slate-200 dark:border-amber-500/[0.12]">
               <button
                 type="button"
                 onClick={() => setMode('over')}
@@ -331,7 +337,7 @@ export function DiceGame({
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 bg-slate-50 dark:bg-[#090D1A] border border-slate-200 dark:border-indigo-300/[0.1] rounded-xl px-3 py-1.5 text-[11px]">
+            <div className="grid grid-cols-2 gap-2 bg-slate-50 dark:bg-[#111113] border border-slate-200 dark:border-amber-500/[0.12] rounded-xl px-3 py-1.5 text-[11px]">
               <div className="flex justify-between gap-2">
                 <span className="text-slate-600 dark:text-slate-400">Payout</span>
                 <span className="font-mono tabular-nums text-amber-600 dark:text-amber-400 font-semibold">

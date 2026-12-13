@@ -10,6 +10,8 @@ interface TowerGameProps {
   user: ClientUser | null;
   rates: RainConfig['rates'];
   houseEdge?: number;
+  walletType?: WalletType;
+  onWalletTypeChange?: (w: WalletType) => void;
   onUserUpdate: (u: ClientUser) => void;
   onBetCompleted: (b: BetRecord) => void;
   onRequireAuth: () => void;
@@ -30,11 +32,15 @@ export function TowerGame({
   user,
   rates,
   houseEdge = 1,
+  walletType: controlledWalletType,
+  onWalletTypeChange,
   onUserUpdate,
   onBetCompleted,
   onRequireAuth,
 }: TowerGameProps) {
-  const [walletType, setWalletType] = useState<WalletType>('main');
+  const [internalWalletType, setInternalWalletType] = useState<WalletType>('main');
+  const walletType = controlledWalletType ?? internalWalletType;
+  const setWalletType = onWalletTypeChange ?? setInternalWalletType;
   const [betAmount, setBetAmount] = useState('10.0000');
   const [difficulty, setDifficulty] = useState<TowerDifficulty>('medium');
   const [loading, setLoading] = useState(false);
@@ -53,11 +59,13 @@ export function TowerGame({
 
   useEffect(() => {
     if (active) {
-      setWalletType(active.walletType || 'main');
+      if (!controlledWalletType) {
+        setInternalWalletType(active.walletType || 'main');
+      }
       setBetAmount(formatCryptoAmount(active.betAmount, 'USDT'));
       setDifficulty(active.difficulty);
     }
-  }, [active?.id]);
+  }, [active?.id, controlledWalletType]);
 
   const handleStart = async () => {
     if (!user) {
@@ -175,7 +183,7 @@ export function TowerGame({
     <div className="flex flex-col gap-3.5">
       {/* Top Compact Viewport-Fit Citadel Tower Stage */}
       <div
-        className={`rounded-2xl border border-slate-200 dark:border-indigo-300/[0.12] p-3.5 sm:p-5 flex flex-col items-center justify-center relative overflow-hidden bg-white dark:bg-[#0E1324] ${
+        className={`rounded-2xl border border-slate-200 dark:border-amber-500/[0.14] p-3.5 sm:p-5 flex flex-col items-center justify-center relative overflow-hidden bg-white dark:bg-[#18171A] ${
           lastResult?.status === 'busted' ? 'animate-board-shake' : ''
         }`}
       >
@@ -242,7 +250,7 @@ export function TowerGame({
                     lastResult?.failedFloor === floorIdx && lastResult?.failedCol === col;
 
                   let cls =
-                    'bg-slate-50 dark:bg-[#090D1A] border-slate-300 dark:border-indigo-300/[0.1] text-slate-500';
+                    'bg-slate-50 dark:bg-[#111113] border-slate-300 dark:border-amber-500/[0.12] text-slate-500';
                   if (isCurrent) {
                     cls =
                       'bg-amber-400/20 border-amber-400 hover:bg-amber-400/35 hover:-translate-y-0.5 cursor-pointer text-amber-800 dark:text-amber-300 shadow-sm';
@@ -308,7 +316,7 @@ export function TowerGame({
       </div>
 
       {/* Bottom Game Control Panel */}
-      <div className="bg-white dark:bg-[#0E1324] border border-slate-200 dark:border-indigo-300/[0.12] rounded-2xl p-3.5 sm:p-4 space-y-3">
+      <div className="bg-white dark:bg-[#18171A] border border-slate-200 dark:border-amber-500/[0.14] rounded-2xl p-3.5 sm:p-4 space-y-3">
         {active && (
           <div className="bg-amber-400/10 border border-amber-400/35 rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-3 text-xs animate-game-pop">
             <div className="flex items-center gap-4">
@@ -338,7 +346,7 @@ export function TowerGame({
           <BetControls
             user={user}
             rates={rates}
-            walletType={walletType}
+            walletType={active ? active.walletType || walletType : walletType}
             setWalletType={setWalletType}
             betAmount={betAmount}
             setBetAmount={setBetAmount}
@@ -355,7 +363,7 @@ export function TowerGame({
                 {activeDiff === 'hard' && '1 safe · 3 traps'}
               </span>
             </div>
-            <div className="grid grid-cols-3 gap-1 bg-slate-100 dark:bg-[#090D1A] p-1 rounded-xl border border-slate-200 dark:border-indigo-300/[0.1]">
+            <div className="grid grid-cols-3 gap-1 bg-slate-100 dark:bg-[#111113] p-1 rounded-xl border border-slate-200 dark:border-amber-500/[0.12]">
               {(['easy', 'medium', 'hard'] as TowerDifficulty[]).map((d) => (
                 <button
                   key={d}

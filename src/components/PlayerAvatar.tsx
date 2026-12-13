@@ -63,8 +63,8 @@ export function PlayerAvatar({
         referrerPolicy="no-referrer"
         onError={() => setImgFailed(true)}
         className={`${sizeClass} rounded-full object-cover border ${
-          isAdmin ? 'border-yellow-400/60' : 'border-slate-300 dark:border-white/[0.15]'
-        } bg-slate-100 dark:bg-[#06070A] shrink-0 ${className}`}
+          isAdmin ? 'border-amber-400/65' : 'border-stone-300 dark:border-amber-500/[0.22]'
+        } bg-stone-100 dark:bg-[#18171A] shrink-0 ${className}`}
       />
     );
   }

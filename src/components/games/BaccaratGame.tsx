@@ -10,6 +10,8 @@ interface BaccaratGameProps {
   user: ClientUser | null;
   rates: RainConfig['rates'];
   houseEdge?: number;
+  walletType?: WalletType;
+  onWalletTypeChange?: (w: WalletType) => void;
   onUserUpdate: (u: ClientUser) => void;
   onBetCompleted: (b: BetRecord) => void;
   onRequireAuth: () => void;
@@ -19,11 +21,15 @@ export function BaccaratGame({
   user,
   rates,
   houseEdge = 1,
+  walletType: controlledWalletType,
+  onWalletTypeChange,
   onUserUpdate,
   onBetCompleted,
   onRequireAuth,
 }: BaccaratGameProps) {
-  const [walletType, setWalletType] = useState<WalletType>('main');
+  const [internalWalletType, setInternalWalletType] = useState<WalletType>('main');
+  const walletType = controlledWalletType ?? internalWalletType;
+  const setWalletType = onWalletTypeChange ?? setInternalWalletType;
   const [betAmount, setBetAmount] = useState('10.0000');
   const [side, setSide] = useState<'player' | 'banker' | 'tie'>('player');
   const [loading, setLoading] = useState(false);
@@ -123,7 +129,7 @@ export function BaccaratGame({
     <div className="flex flex-col gap-3.5">
       {/* Top Compact Viewport-Fit Punto Banco Arena */}
       <div
-        className={`relative overflow-hidden rounded-2xl border border-indigo-300/[0.14] bg-[radial-gradient(ellipse_at_top,#171738_0%,#0c1124_58%,#070914_100%)] p-3.5 sm:p-5 flex flex-col justify-between gap-3.5 min-h-[340px] ${
+        className={`relative overflow-hidden rounded-2xl border border-amber-500/[0.16] bg-[radial-gradient(ellipse_at_top,#231719_0%,#161417_58%,#0e0d0f_100%)] p-3.5 sm:p-5 flex flex-col justify-between gap-3.5 min-h-[340px] ${
           result && !result.won && !result.pushed ? 'animate-board-shake' : ''
         }`}
       >
@@ -163,12 +169,12 @@ export function BaccaratGame({
           <div
             className={`p-3 sm:p-4 rounded-2xl border-2 transition-all flex flex-col justify-between gap-3 relative ${
               result?.winner === 'player'
-                ? 'bg-gradient-to-b from-sky-500/20 to-[#0b1428] border-sky-400 shadow-lg shadow-sky-500/20'
+                ? 'bg-gradient-to-b from-sky-500/20 to-[#17161B] border-sky-400 shadow-lg shadow-sky-500/20'
                 : result?.winner === 'tie'
-                ? 'bg-gradient-to-b from-amber-500/12 to-[#0b1428] border-amber-400/60'
+                ? 'bg-gradient-to-b from-amber-500/12 to-[#17161B] border-amber-400/60'
                 : side === 'player'
-                ? 'bg-[#0b1428]/85 border-sky-500/45'
-                : 'bg-[#090D1A]/75 border-indigo-300/[0.12]'
+                ? 'bg-[#17161B]/85 border-sky-500/45'
+                : 'bg-[#111113]/80 border-amber-500/[0.14]'
             }`}
           >
             <div className="flex items-center justify-between">
@@ -194,7 +200,7 @@ export function BaccaratGame({
                   className={`relative w-10 h-10 rounded-full border-2 flex items-center justify-center font-mono tabular-nums text-lg font-extrabold shadow-inner ${
                     result?.winner === 'player'
                       ? 'bg-sky-500/25 border-sky-300 text-white animate-game-pop'
-                      : 'bg-[#070914] border-sky-500/40 text-sky-300'
+                      : 'bg-[#111113] border-sky-500/40 text-sky-300'
                   }`}
                 >
                   {result ? result.playerTotal : '–'}
@@ -202,7 +208,7 @@ export function BaccaratGame({
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-2 min-h-[104px] items-center justify-center bg-[#070914]/75 border border-sky-400/15 rounded-xl p-2.5">
+            <div className="flex flex-wrap gap-2 min-h-[104px] items-center justify-center bg-[#111113]/75 border border-sky-400/15 rounded-xl p-2.5">
               {result ? (
                 result.playerCards.map((c, i) => (
                   <CardView key={`p-${dealSeq}-${c.rank}${c.suit}${i}`} card={c} animDelayMs={i * 90} />
@@ -224,8 +230,8 @@ export function BaccaratGame({
                 : result?.winner === 'tie'
                 ? 'bg-gradient-to-b from-amber-500/12 to-[#1a0d1c] border-amber-400/60'
                 : side === 'banker'
-                ? 'bg-[#170d1a]/85 border-rose-500/45'
-                : 'bg-[#090D1A]/75 border-indigo-300/[0.12]'
+                ? 'bg-[#1A1417]/85 border-rose-500/45'
+                : 'bg-[#111113]/80 border-amber-500/[0.14]'
             }`}
           >
             <div className="flex items-center justify-between">
@@ -251,7 +257,7 @@ export function BaccaratGame({
                   className={`relative w-10 h-10 rounded-full border-2 flex items-center justify-center font-mono tabular-nums text-lg font-extrabold shadow-inner ${
                     result?.winner === 'banker'
                       ? 'bg-rose-500/25 border-rose-300 text-white animate-game-pop'
-                      : 'bg-[#070914] border-rose-500/40 text-rose-300'
+                      : 'bg-[#111113] border-rose-500/40 text-rose-300'
                   }`}
                 >
                   {result ? result.bankerTotal : '–'}
@@ -259,7 +265,7 @@ export function BaccaratGame({
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-2 min-h-[104px] items-center justify-center bg-[#070914]/75 border border-rose-400/15 rounded-xl p-2.5">
+            <div className="flex flex-wrap gap-2 min-h-[104px] items-center justify-center bg-[#111113]/75 border border-rose-400/15 rounded-xl p-2.5">
               {result ? (
                 result.bankerCards.map((c, i) => (
                   <CardView key={`b-${dealSeq}-${c.rank}${c.suit}${i}`} card={c} animDelayMs={i * 90 + 120} />
@@ -314,7 +320,7 @@ export function BaccaratGame({
       </div>
 
       {/* Bottom Game Control Panel */}
-      <div className="bg-white dark:bg-[#0E1324] border border-slate-200 dark:border-indigo-300/[0.12] rounded-2xl p-3.5 sm:p-4">
+      <div className="bg-white dark:bg-[#18171A] border border-slate-200 dark:border-amber-500/[0.14] rounded-2xl p-3.5 sm:p-4">
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1.15fr)_210px] gap-3.5 items-end">
           <BetControls
             user={user}
@@ -343,7 +349,7 @@ export function BaccaratGame({
                   className={`py-2 px-1.5 rounded-xl border text-center transition-all cursor-pointer ${
                     side === opt.id
                       ? opt.activeClass
-                      : 'bg-slate-50 dark:bg-[#090D1A] border-slate-300 dark:border-indigo-300/[0.1] text-slate-700 dark:text-slate-300 hover:border-slate-400 dark:hover:border-indigo-300/25'
+                      : 'bg-slate-50 dark:bg-[#111113] border-slate-300 dark:border-amber-500/[0.12] text-slate-700 dark:text-slate-300 hover:border-slate-400 dark:hover:border-amber-500/30'
                   }`}
                 >
                   <div className="text-xs font-bold">{opt.label}</div>

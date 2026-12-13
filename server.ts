@@ -9,6 +9,7 @@ import { createApiRouter } from './server/routes.ts';
 import {
   getOnlineUserCount,
   getWagerRaceSummaries,
+  reconcileSchedulersNow,
   registerWsClient,
   startRainScheduler,
   unregisterWsClient,
@@ -98,7 +99,11 @@ async function bootstrap() {
     console.error('WebSocketServer error:', err);
   });
 
+  const wsAliveMap = new WeakMap<object, boolean>();
+
   wss.on('connection', (ws, req) => {
+    wsAliveMap.set(ws, true);
+    reconcileSchedulersNow();
     const client = registerWsClient(ws);
 
     const cookieToken = extractCookieToken(req.headers.cookie);
@@ -107,6 +112,10 @@ async function bootstrap() {
         if (uid) updateWsClientUser(client, uid);
       });
     }
+
+    ws.on('pong', () => {
+      wsAliveMap.set(ws, true);
+    });
 
     ws.on('error', () => {
       unregisterWsClient(client);
@@ -145,8 +154,16 @@ async function bootstrap() {
     }
 
     ws.on('message', (raw) => {
+      wsAliveMap.set(ws, true);
       try {
         const msg = JSON.parse(raw.toString()) as { type?: string; token?: string };
+        if (msg.type === 'ping') {
+          reconcileSchedulersNow();
+          if (ws.readyState === 1) {
+            ws.send(JSON.stringify({ event: 'pong', data: { ts: Date.now() } }));
+          }
+          return;
+        }
         if (msg.type === 'auth') {
           const candidateToken = msg.token || extractCookieToken(req.headers.cookie);
           if (!candidateToken) {
@@ -166,6 +183,26 @@ async function bootstrap() {
       unregisterWsClient(client);
     });
   });
+
+  const wsHeartbeatTimer = setInterval(() => {
+    for (const ws of wss.clients) {
+      if (wsAliveMap.get(ws) === false) {
+        try {
+          ws.terminate();
+        } catch {
+          // Ignore terminate errors
+        }
+        continue;
+      }
+      wsAliveMap.set(ws, false);
+      try {
+        if (ws.readyState === 1) ws.ping();
+      } catch {
+        // Ignore ping errors
+      }
+    }
+  }, 25_000);
+  wss.on('close', () => clearInterval(wsHeartbeatTimer));
 
   await ensureDbLoaded();
   await deleteExpiredSessionsDb();

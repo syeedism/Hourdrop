@@ -37,14 +37,17 @@ import type {
   TriviaDropRecord,
   TxNotification,
   WagerRaceRecord,
+  WalletType,
 } from './types';
 import { formatUsd } from './components/CryptoIcon';
+import { TopWalletBar } from './components/TopWalletBar';
 import { AuthModal } from './components/AuthModal';
 import { ProvablyFairModal } from './components/ProvablyFairModal';
 import { ChatSidebar } from './components/ChatSidebar';
 import { AppSidebar, type AppSectionId } from './components/AppSidebar';
 import { HomeView } from './components/HomeView';
 import { GamesHub } from './components/games/GamesHub';
+import { GameWindow } from './components/games/GameWindow';
 import { RainView } from './components/RainView';
 import { WalletView } from './components/WalletView';
 import { ProfileView } from './components/ProfileView';
@@ -54,6 +57,7 @@ import { PlayerAvatar } from './components/PlayerAvatar';
 import { NotificationBar, NotificationBell } from './components/NotificationBar';
 import { PersonalChatBox } from './components/PersonalChatBox';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallPrompt';
+import { StartupSplash } from './components/StartupSplash';
 
 type SectionId = AppSectionId;
 
@@ -119,6 +123,8 @@ function buildUserNotificationsFromTxs(txs: TransactionRecord[]): TxNotification
 export default function App() {
   const [section, setSection] = useState<SectionId>('home');
   const [activeGame, setActiveGame] = useState<GameType>('mines');
+  const [openedGameWindow, setOpenedGameWindow] = useState<GameType | null>(null);
+  const [selectedWallet, setSelectedWallet] = useState<WalletType>('main');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => typeof window !== 'undefined' && window.innerWidth < 1280
   );
@@ -175,6 +181,11 @@ export default function App() {
   const explicitSignOutRef = useRef<boolean>(false);
   const userRef = useRef<ClientUser | null>(null);
   const themeRef = useRef<ThemeMode>(theme);
+  const lastBootstrapAtRef = useRef<number>(0);
+  const lastRainRoundSigRef = useRef<string>('');
+  const currentRainRoundRef = useRef<RainRound | null>(null);
+  const currentWagerRainRoundRef = useRef<RainRound | null>(null);
+  const hasWsConnectedOnceRef = useRef<boolean>(false);
 
   useEffect(() => {
     userRef.current = user;
@@ -183,6 +194,14 @@ export default function App() {
   useEffect(() => {
     themeRef.current = theme;
   }, [theme]);
+
+  useEffect(() => {
+    currentRainRoundRef.current = currentRainRound;
+  }, [currentRainRound]);
+
+  useEffect(() => {
+    currentWagerRainRoundRef.current = currentWagerRainRound;
+  }, [currentWagerRainRound]);
 
   useEffect(() => {
     document.title = `${siteSettings.siteName || 'Valence'} — Provably Fair USDT Casino`;
@@ -311,6 +330,7 @@ export default function App() {
         serverBootId?: string;
       }>('/api/bootstrap');
 
+      lastBootstrapAtRef.current = Date.now();
       if (res.serverBootId) {
         serverBootIdRef.current = res.serverBootId;
       }
@@ -477,16 +497,35 @@ export default function App() {
         void attemptAutoResume().then((resumed) => {
           if (resumed) void refreshBootstrap();
         });
+      } else if (Date.now() - lastBootstrapAtRef.current >= 15_000) {
+        void refreshBootstrap();
       }
     };
 
     window.addEventListener('online', handleResumeTrigger);
+    window.addEventListener('focus', handleResumeTrigger);
     document.addEventListener('visibilitychange', handleResumeTrigger);
+
+    // Periodic safety sync when tab is visible or if a live rain timer crossed endsAt without a WS frame
+    const syncGuardTimer = setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      const balEnd = currentRainRoundRef.current?.status === 'LIVE' ? currentRainRoundRef.current.endsAt : 0;
+      const wgrEnd = currentWagerRainRoundRef.current?.status === 'LIVE' ? currentWagerRainRoundRef.current.endsAt : 0;
+      const expiredWaitingRollover =
+        (balEnd > 0 && now > balEnd + 3500) || (wgrEnd > 0 && now > wgrEnd + 3500);
+      const staleSync = now - lastBootstrapAtRef.current >= 60_000;
+      if ((expiredWaitingRollover && now - lastBootstrapAtRef.current >= 8_000) || staleSync) {
+        void refreshBootstrap();
+      }
+    }, 5_000);
 
     return () => {
       active = false;
       unsubscribe();
+      clearInterval(syncGuardTimer);
       window.removeEventListener('online', handleResumeTrigger);
+      window.removeEventListener('focus', handleResumeTrigger);
       document.removeEventListener('visibilitychange', handleResumeTrigger);
     };
   }, [refreshBootstrap, attemptAutoResume]);
@@ -495,6 +534,7 @@ export default function App() {
   useEffect(() => {
     let closed = false;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let pingTimer: ReturnType<typeof setInterval> | null = null;
 
     const connect = () => {
       if (closed) return;
@@ -507,6 +547,16 @@ export default function App() {
         if (token) {
           ws.send(JSON.stringify({ type: 'auth', token }));
         }
+        if (hasWsConnectedOnceRef.current) {
+          void refreshBootstrap();
+        }
+        hasWsConnectedOnceRef.current = true;
+        if (pingTimer) clearInterval(pingTimer);
+        pingTimer = setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'ping' }));
+          }
+        }, 25_000);
       };
 
       ws.onmessage = (evt) => {
@@ -664,7 +714,10 @@ export default function App() {
             if (Array.isArray(d.wagerRainHistory)) {
               setWagerRainHistory(d.wagerRainHistory);
             }
-            if (getSessionToken() || userRef.current) {
+            const sig = `${d.currentRainRound?.roundId || ''}:${d.currentRainRound?.status || ''}|${d.currentWagerRainRound?.roundId || ''}:${d.currentWagerRainRound?.status || ''}`;
+            const roundTransitioned = lastRainRoundSigRef.current !== '' && lastRainRoundSigRef.current !== sig;
+            lastRainRoundSigRef.current = sig;
+            if (roundTransitioned && (getSessionToken() || userRef.current)) {
               void refreshBootstrap();
             }
           } else if (payload.event === 'promos:updated') {
@@ -729,6 +782,10 @@ export default function App() {
       };
 
       ws.onclose = () => {
+        if (pingTimer) {
+          clearInterval(pingTimer);
+          pingTimer = null;
+        }
         if (!closed) {
           reconnectTimer = setTimeout(connect, 2000);
         }
@@ -738,6 +795,7 @@ export default function App() {
     connect();
     return () => {
       closed = true;
+      if (pingTimer) clearInterval(pingTimer);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       wsRef.current?.close();
@@ -793,7 +851,7 @@ export default function App() {
 
   const handleLaunchGame = useCallback((game: GameType) => {
     setActiveGame(game);
-    setSection('games');
+    setOpenedGameWindow(game);
   }, []);
 
   const liveWagerRacesCount = wagerRaces.filter((r) => r.status === 'LIVE').length;
@@ -803,151 +861,161 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-dvh w-full max-w-full overflow-x-clip bg-[#F2F5FC] dark:bg-[#070914] text-slate-900 dark:text-slate-100 flex flex-col transition-colors duration-200">
+    <div className="min-h-dvh w-full max-w-full overflow-x-clip bg-[#FAF6F0] dark:bg-[#111113] text-stone-900 dark:text-stone-100 flex flex-col transition-colors duration-200">
+      <StartupSplash siteName={siteSettings.siteName || 'Valence'} />
       <div className="h-[3px] w-full valence-spectrum-bar shrink-0" />
-      <header className="sticky top-0 z-40 h-14 bg-white/95 dark:bg-[#0A0E1B]/95 backdrop-blur-md border-b border-slate-200 dark:border-indigo-300/[0.1] px-3 sm:px-5 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0 shrink-0">
-          <button
-            type="button"
-            onClick={() => setMobileSidebarOpen(true)}
-            className="md:hidden p-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#12182D] border border-slate-200 dark:border-indigo-300/[0.12] text-slate-700 dark:text-slate-200 cursor-pointer"
-            aria-label="Open navigation sidebar"
-          >
-            <Menu className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setSection('home')}
-            className="flex items-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer group"
-          >
-            <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#0F172A] via-[#131D38] to-[#0A1020] border border-cyan-400/40 flex items-center justify-center shadow-sm transition-transform duration-200 group-hover:scale-105 relative overflow-hidden">
-              <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" aria-hidden="true">
-                <path d="M4 5L12 19L20 5" stroke="url(#valenceBrandGrad)" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
-                <path d="M8.5 5L12 11.5L15.5 5" stroke="#F59E0B" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
-                <circle cx="12" cy="19" r="1.8" fill="#F43F5E" />
-                <defs>
-                  <linearGradient id="valenceBrandGrad" x1="4" y1="5" x2="20" y2="19" gradientUnits="userSpaceOnUse">
-                    <stop stopColor="#10B981" />
-                    <stop offset="0.5" stopColor="#06B6D4" />
-                    <stop offset="1" stopColor="#8B5CF6" />
-                  </linearGradient>
-                </defs>
-              </svg>
-            </span>
-            <span className="font-display text-xl font-extrabold tracking-tight bg-gradient-to-r from-slate-950 via-indigo-900 to-cyan-700 dark:from-white dark:via-cyan-200 dark:to-violet-300 bg-clip-text text-transparent">
-              {siteSettings.siteName || 'Valence'}
-            </span>
-          </button>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <PWAInstallButton />
-
-          <button
-            type="button"
-            onClick={() => setDesktopChatOpen((v) => !v)}
-            className={`hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-              desktopChatOpen
-                ? 'bg-cyan-500/15 border-cyan-500/45 text-cyan-800 dark:text-cyan-300'
-                : 'bg-slate-100 hover:bg-slate-200 dark:bg-[#12182D] dark:hover:bg-[#19213D] border-slate-200 dark:border-indigo-300/[0.12] text-slate-700 dark:text-slate-300'
-            }`}
-            title={desktopChatOpen ? 'Hide live chat panel' : 'Show live chat panel'}
-          >
-            <MessageSquare className="w-3.5 h-3.5" />
-            <span>Chat</span>
-            <span className="font-mono tabular-nums text-[11px] opacity-80">{onlineCount}</span>
-          </button>
-
-          {user ? (
-            <div className="flex items-center gap-2">
-              <NotificationBell
-                isAdmin={user.isAdmin}
-                userNotifications={userNotifications}
-                adminAlerts={adminAlerts}
-                onMarkAllRead={() => {
-                  setUserNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-                  setAdminAlerts((prev) => prev.map((a) => ({ ...a, read: true })));
-                }}
-                onGoToWallet={() => setSection('wallet')}
-                onGoToAdmin={() => setSection('admin')}
-              />
-              <button
-                type="button"
-                onClick={() => setSection('profile')}
-                className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#12182D] dark:hover:bg-[#19213D] border border-slate-200 dark:border-indigo-300/[0.12] text-xs font-medium text-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0 cursor-pointer"
-                title="Open Profile & Avatar settings"
-              >
-                <PlayerAvatar
-                  username={user.username}
-                  avatarUrl={user.avatarUrl}
-                  size="xs"
-                  isAdmin={user.isAdmin}
-                />
-                <span className="hidden sm:inline max-w-[96px] truncate">{user.username}</span>
-              </button>
-              {!user.isAdmin && (
-                <button
-                  type="button"
-                  onClick={() => setPersonalChatOpen((o) => !o)}
-                  className="relative inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-violet-50 hover:bg-violet-100 dark:bg-violet-500/15 dark:hover:bg-violet-500/25 border border-violet-400/50 text-xs font-medium text-violet-800 dark:text-violet-300 whitespace-nowrap shrink-0 cursor-pointer"
-                  title="Open your Personal Admin Chat Box"
-                >
-                  <MessageSquare className="w-3.5 h-3.5" />
-                  <span className="hidden 2xl:inline">Inbox</span>
-                  {personalUnreadCount > 0 && (
-                    <span className="min-w-[16px] h-4 px-1 rounded bg-rose-600 text-white font-mono text-[10px] font-bold flex items-center justify-center">
-                      {personalUnreadCount > 9 ? '9+' : personalUnreadCount}
-                    </span>
-                  )}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setSection('wallet')}
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-gradient-to-r from-emerald-400 via-cyan-400 to-sky-400 hover:brightness-105 text-slate-950 font-bold text-xs font-mono tabular-nums whitespace-nowrap shrink-0 cursor-pointer shadow-sm transition-all"
-              >
-                <Wallet className="w-3.5 h-3.5" />
-                <span>{formatUsd(user.totalBalanceUsd)}</span>
-                {(user.rainBalanceUsdt || 0) > 0 && (
-                  <span className="text-[10px] opacity-80 hidden sm:inline">
-                    +{formatUsd(user.rainBalanceUsdt)} Rain
-                  </span>
-                )}
-                {(user.bonusBalanceUsdt || 0) > 0 && (
-                  <span className="text-[10px] opacity-80 hidden sm:inline">
-                    +{formatUsd(user.bonusBalanceUsdt)} Bonus
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleLogout()}
-                className="p-2 rounded-lg bg-slate-100 hover:bg-rose-50 dark:bg-[#12182D] dark:hover:bg-rose-500/15 border border-slate-200 dark:border-indigo-300/[0.12] text-slate-600 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer transition-colors"
-                title={`Sign out (${user.username})`}
-                aria-label="Sign out"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
-            </div>
-          ) : (
+      <header className="sticky top-0 z-40 bg-white/95 dark:bg-[#161518]/95 backdrop-blur-md border-b border-stone-200 dark:border-amber-500/[0.14]">
+        <div className="h-12 sm:h-14 px-3 sm:px-5 flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 shrink-0">
             <button
               type="button"
-              onClick={() => setAuthModalOpen(true)}
-              className="px-4 py-2 rounded-lg bg-gradient-to-r from-emerald-400 via-cyan-400 to-sky-400 hover:brightness-105 text-slate-950 font-bold text-xs whitespace-nowrap shrink-0 cursor-pointer shadow-sm transition-all"
+              onClick={() => setMobileSidebarOpen(true)}
+              className="md:hidden p-2 rounded-lg bg-stone-100 hover:bg-stone-200 dark:bg-[#1F1D22] border border-stone-200 dark:border-amber-500/[0.16] text-stone-700 dark:text-stone-200 cursor-pointer"
+              aria-label="Open navigation sidebar"
             >
-              Sign In
+              <Menu className="w-4 h-4" />
             </button>
+            <button
+              type="button"
+              onClick={() => setSection('home')}
+              className="flex items-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer group"
+            >
+              <span className="w-8 h-8 rounded-xl bg-[#19191B] border border-amber-400/50 flex items-center justify-center shadow-[0_0_16px_-4px_rgba(245,158,11,0.45)] transition-transform duration-200 group-hover:scale-105 relative overflow-hidden shrink-0">
+                <img
+                  src="/assets/aistudio/1797083378671_bf045f2e.jpg"
+                  alt={`${siteSettings.siteName || 'Valence'} logo`}
+                  className="w-full h-full object-cover scale-[1.12]"
+                />
+              </span>
+              <span className="font-display text-lg sm:text-xl font-extrabold tracking-tight bg-gradient-to-r from-red-600 via-amber-600 to-orange-500 dark:from-red-400 dark:via-amber-300 dark:to-orange-400 bg-clip-text text-transparent">
+                {siteSettings.siteName || 'Valence'}
+              </span>
+            </button>
+          </div>
+
+          {user && (
+            <div className="hidden xl:flex items-center justify-center min-w-0">
+              <TopWalletBar
+                user={user}
+                selectedWallet={selectedWallet}
+                onSelectWallet={setSelectedWallet}
+                onOpenWallet={() => setSection('wallet')}
+              />
+            </div>
           )}
 
-          <button
-            type="button"
-            onClick={() => setMobileChatOpen(true)}
-            className="lg:hidden p-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#12182D] border border-slate-200 dark:border-indigo-300/[0.12] text-slate-700 dark:text-slate-200 cursor-pointer"
-            aria-label="Open player chatroom"
-          >
-            <MessageSquare className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <PWAInstallButton />
+
+            <button
+              type="button"
+              onClick={() => setDesktopChatOpen((v) => !v)}
+              className={`hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                desktopChatOpen
+                  ? 'bg-amber-500/15 border-amber-500/45 text-amber-800 dark:text-amber-300'
+                  : 'bg-stone-100 hover:bg-stone-200 dark:bg-[#1F1D22] dark:hover:bg-[#28252C] border-stone-200 dark:border-amber-500/[0.15] text-stone-700 dark:text-stone-300'
+              }`}
+              title={desktopChatOpen ? 'Hide live chat panel' : 'Show live chat panel'}
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span>Chat</span>
+              <span className="font-mono tabular-nums text-[11px] opacity-80">{onlineCount}</span>
+            </button>
+
+            {user ? (
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                <NotificationBell
+                  isAdmin={user.isAdmin}
+                  userNotifications={userNotifications}
+                  adminAlerts={adminAlerts}
+                  onMarkAllRead={() => {
+                    setUserNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+                    setAdminAlerts((prev) => prev.map((a) => ({ ...a, read: true })));
+                  }}
+                  onGoToWallet={() => setSection('wallet')}
+                  onGoToAdmin={() => setSection('admin')}
+                />
+                <button
+                  type="button"
+                  onClick={() => setSection('profile')}
+                  className="inline-flex items-center gap-2 px-2 sm:px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 dark:bg-[#1F1D22] dark:hover:bg-[#28252C] border border-stone-200 dark:border-amber-500/[0.15] text-xs font-medium text-stone-800 dark:text-stone-200 whitespace-nowrap shrink-0 cursor-pointer"
+                  title="Open Profile & Avatar settings"
+                >
+                  <PlayerAvatar
+                    username={user.username}
+                    avatarUrl={user.avatarUrl}
+                    size="xs"
+                    isAdmin={user.isAdmin}
+                  />
+                  <span className="hidden sm:inline max-w-[96px] truncate">{user.username}</span>
+                </button>
+                {!user.isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setPersonalChatOpen((o) => !o)}
+                    className="relative inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-orange-50 hover:bg-orange-100 dark:bg-orange-500/15 dark:hover:bg-orange-500/25 border border-orange-400/50 text-xs font-medium text-orange-800 dark:text-orange-300 whitespace-nowrap shrink-0 cursor-pointer"
+                    title="Open your Personal Admin Chat Box"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    <span className="hidden 2xl:inline">Inbox</span>
+                    {personalUnreadCount > 0 && (
+                      <span className="min-w-[16px] h-4 px-1 rounded bg-red-600 text-white font-mono text-[10px] font-bold flex items-center justify-center">
+                        {personalUnreadCount > 9 ? '9+' : personalUnreadCount}
+                      </span>
+                    )}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSection('wallet')}
+                  title="Open 3-Wallet Cashier (Deposit, Withdraw & Transfer)"
+                  className="xl:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-yellow-400 via-amber-400 to-orange-500 hover:brightness-105 text-stone-950 font-bold text-xs whitespace-nowrap shrink-0 cursor-pointer shadow-sm transition-all"
+                >
+                  <Wallet className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Cashier</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleLogout()}
+                  className="p-2 rounded-lg bg-stone-100 hover:bg-red-50 dark:bg-[#1F1D22] dark:hover:bg-red-500/15 border border-stone-200 dark:border-amber-500/[0.15] text-stone-600 dark:text-stone-400 hover:text-red-600 dark:hover:text-red-400 cursor-pointer transition-colors"
+                  title={`Sign out (${user.username})`}
+                  aria-label="Sign out"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(true)}
+                className="px-4 py-2 rounded-lg bg-gradient-to-r from-yellow-400 via-amber-400 to-orange-500 hover:brightness-105 text-stone-950 font-bold text-xs whitespace-nowrap shrink-0 cursor-pointer shadow-sm transition-all"
+              >
+                Sign In
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setMobileChatOpen(true)}
+              className="lg:hidden p-2 rounded-lg bg-stone-100 hover:bg-stone-200 dark:bg-[#1F1D22] border border-stone-200 dark:border-amber-500/[0.15] text-stone-700 dark:text-stone-200 cursor-pointer"
+              aria-label="Open player chatroom"
+            >
+              <MessageSquare className="w-4 h-4" />
+            </button>
+          </div>
         </div>
+
+        {user && (
+          <div className="xl:hidden px-3 sm:px-5 pb-2 pt-1 border-t border-stone-200/70 dark:border-amber-500/[0.1]">
+            <TopWalletBar
+              user={user}
+              selectedWallet={selectedWallet}
+              onSelectWallet={setSelectedWallet}
+              onOpenWallet={() => setSection('wallet')}
+              compact
+            />
+          </div>
+        )}
       </header>
 
       {user && (
@@ -1078,7 +1146,10 @@ export default function App() {
                 promoBanners={promoBanners}
                 recentBets={recentBets}
                 activeGame={activeGame}
+                walletType={selectedWallet}
+                onWalletTypeChange={setSelectedWallet}
                 onSelectGame={setActiveGame}
+                onLaunchGame={handleLaunchGame}
                 onUserUpdate={handleUserUpdate}
                 onBetCompleted={handleBetCompleted}
                 onRequireAuth={() => setAuthModalOpen(true)}
@@ -1160,7 +1231,7 @@ export default function App() {
             )}
           </div>
 
-          <footer className="mt-8 pt-4 border-t border-slate-200 dark:border-indigo-300/[0.1] flex flex-wrap items-center justify-between gap-3 text-[11px] text-slate-500 dark:text-slate-400">
+          <footer className="mt-8 pt-4 border-t border-stone-200 dark:border-amber-500/[0.12] flex flex-wrap items-center justify-between gap-3 text-[11px] text-stone-500 dark:text-stone-400">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-semibold text-slate-700 dark:text-slate-300">
                 {siteSettings.siteName || 'Valence'}
@@ -1260,8 +1331,8 @@ export default function App() {
       </div>
 
       {rainToast && (
-        <div className="fixed bottom-5 left-5 z-50 max-w-sm bg-white dark:bg-[#0E1324] border border-cyan-500/50 dark:border-cyan-400/50 shadow-2xl rounded-xl p-4 flex items-start gap-3 animate-fade-up">
-          <div className="p-2 rounded-lg bg-gradient-to-br from-emerald-500/20 to-cyan-500/20 text-cyan-600 dark:text-cyan-400 shrink-0">
+        <div className="fixed bottom-5 left-5 z-50 max-w-sm bg-white dark:bg-[#18171A] border border-amber-500/50 dark:border-amber-400/50 shadow-2xl rounded-xl p-4 flex items-start gap-3 animate-fade-up">
+          <div className="p-2 rounded-lg bg-gradient-to-br from-red-500/20 via-amber-500/20 to-orange-500/20 text-amber-600 dark:text-amber-400 shrink-0">
             <Bell className="w-4 h-4" />
           </div>
           <div className="flex-1 min-w-0 text-xs">
@@ -1286,6 +1357,23 @@ export default function App() {
             <X className="w-4 h-4" />
           </button>
         </div>
+      )}
+
+      {openedGameWindow && (
+        <GameWindow
+          game={openedGameWindow}
+          user={user}
+          siteSettings={siteSettings}
+          rates={rainConfig.rates}
+          gameHouseEdges={rainConfig.gameHouseEdges}
+          walletType={selectedWallet}
+          disableEscapeClose={authModalOpen || fairnessModalOpen}
+          onWalletTypeChange={setSelectedWallet}
+          onUserUpdate={handleUserUpdate}
+          onBetCompleted={handleBetCompleted}
+          onRequireAuth={() => setAuthModalOpen(true)}
+          onClose={() => setOpenedGameWindow(null)}
+        />
       )}
 
       <AuthModal

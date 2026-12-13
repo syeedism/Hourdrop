@@ -115,6 +115,7 @@ import {
   notifyUserTransactionEvent,
   notifyUserWalletUpdated,
   postBotChatMessage,
+  reconcileSchedulersNow,
   sendSupportMessageWs,
   settleCoinDrop,
   settleWagerRace,
@@ -504,6 +505,7 @@ export function createApiRouter() {
   }
 
   router.get('/bootstrap', async (req: AuthedRequest, res: Response) => {
+    reconcileSchedulersNow();
     const token = extractSessionToken(req);
     let currentUser: ReturnType<typeof sanitizeUserForClient> | null = null;
     try {
@@ -3396,6 +3398,7 @@ export function createApiRouter() {
       round.minBalanceUsd = store.rainConfig.minBalanceUsd;
       round.maxClaimUsd = store.rainConfig.maxClaimUsd ?? 1;
       store.nextRainAt = round.endsAt;
+      await upsertRainRoundDb(round);
     }
 
     if (store.currentWagerRainRound && store.currentWagerRainRound.status === 'LIVE') {
@@ -3416,6 +3419,7 @@ export function createApiRouter() {
       wRound.minOdd = store.rainConfig.wagerRainMinOdd;
       wRound.lookbackDays = store.rainConfig.wagerRainLookbackDays;
       store.nextWagerRainAt = wRound.endsAt;
+      await upsertRainRoundDb(wRound);
     }
 
     await appendAdminLog({
@@ -3878,7 +3882,7 @@ export function createApiRouter() {
     const admin = req.authUser!;
     const { rainType } = (req.body || {}) as { rainType?: RainType };
     const isWager = rainType === 'wager';
-    const closed = isWager ? closeWagerRainRound() : closeRainRound();
+    const closed = isWager ? closeWagerRainRound(true) : closeRainRound(true);
     if (!closed) {
       res.status(400).json({ error: `No live ${isWager ? 'wager ' : ''}rain round is currently active to close.` });
       return;
