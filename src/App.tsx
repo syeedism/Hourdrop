@@ -91,6 +91,8 @@ const DEFAULT_RAIN_CONFIG: RainConfig = {
   },
 };
 
+const WEBSOCKETS_ENABLED = import.meta.env.VITE_DISABLE_WEBSOCKETS !== 'true';
+
 function buildUserNotificationsFromTxs(txs: TransactionRecord[]): TxNotification[] {
   return txs
     .filter((t) => (t.type === 'deposit' || t.type === 'withdrawal') && t.status)
@@ -514,7 +516,8 @@ export default function App() {
       const wgrEnd = currentWagerRainRoundRef.current?.status === 'LIVE' ? currentWagerRainRoundRef.current.endsAt : 0;
       const expiredWaitingRollover =
         (balEnd > 0 && now > balEnd + 3500) || (wgrEnd > 0 && now > wgrEnd + 3500);
-      const staleSync = now - lastBootstrapAtRef.current >= 60_000;
+      const staleSync =
+        now - lastBootstrapAtRef.current >= (WEBSOCKETS_ENABLED ? 60_000 : 15_000);
       if ((expiredWaitingRollover && now - lastBootstrapAtRef.current >= 8_000) || staleSync) {
         void refreshBootstrap();
       }
@@ -532,6 +535,8 @@ export default function App() {
 
   // WebSocket real-time synchronization
   useEffect(() => {
+    if (!WEBSOCKETS_ENABLED) return;
+
     let closed = false;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let pingTimer: ReturnType<typeof setInterval> | null = null;
