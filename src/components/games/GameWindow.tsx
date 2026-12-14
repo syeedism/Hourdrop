@@ -12,6 +12,7 @@ import {
   Rocket,
   SlidersHorizontal,
   Spade,
+  Sun,
   TrendingUp,
   Volume2,
   VolumeX,
@@ -39,6 +40,7 @@ import { KenoGame } from './KenoGame';
 import { CrashGame } from './CrashGame';
 import { SlideGame } from './SlideGame';
 import { ColorGame } from './ColorGame';
+import { SandsOfAmunGame } from './SandsOfAmunGame';
 
 const DEFAULT_GAME_HOUSE_EDGES: Record<GameType, number> = {
   mines: 1,
@@ -51,6 +53,7 @@ const DEFAULT_GAME_HOUSE_EDGES: Record<GameType, number> = {
   crash: 1,
   slide: 1,
   color_game: 1,
+  sands_of_amun: 1,
 };
 
 const GAME_META: Record<
@@ -106,6 +109,11 @@ const GAME_META: Record<
     label: 'Color Game',
     icon: Palette,
     iconBg: 'bg-gradient-to-br from-red-500 to-orange-500 text-white',
+  },
+  sands_of_amun: {
+    label: 'Sands of Amun',
+    icon: Sun,
+    iconBg: 'bg-gradient-to-br from-amber-400 via-yellow-500 to-orange-600 text-stone-950',
   },
 };
 
@@ -405,6 +413,18 @@ export function GameWindow({
             )}
             {game === 'color_game' && (
               <ColorGame
+                user={user}
+                rates={rates}
+                houseEdge={edge}
+                walletType={walletType}
+                onWalletTypeChange={onWalletTypeChange}
+                onUserUpdate={onUserUpdate}
+                onBetCompleted={onBetCompleted}
+                onRequireAuth={onRequireAuth}
+              />
+            )}
+            {game === 'sands_of_amun' && (
+              <SandsOfAmunGame
                 user={user}
                 rates={rates}
                 houseEdge={edge}

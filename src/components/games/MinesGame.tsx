@@ -187,7 +187,7 @@ export function MinesGame({
             </div>
             <div>
               <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
-                Valence Mines
+                HourDrop Mines
               </span>
               <span className="ml-2 text-[11px] font-mono text-slate-500 dark:text-slate-400">
                 5×5 · {(100 - Math.min(25, Math.max(0.1, Number(houseEdge) || 1))).toFixed(1)}% RTP · Gems: {active ? `${active.revealedTiles.length}/${25 - active.minesCount}` : `${25 - minesCount}`} · Mines: {active ? active.minesCount : minesCount}

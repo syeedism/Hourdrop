@@ -49,12 +49,12 @@ function getSafeAppUrl(): string {
 
 function getSiteMeta() {
   const settings = store.rainConfig.siteSettings || DEFAULT_SITE_SETTINGS;
-  const siteName = (settings.siteName || 'Valence').trim() || 'Valence';
+  const siteName = (settings.siteName || 'HourDrop').trim() || 'HourDrop';
   const telegramUrl =
     settings.telegramUrl && /^https:\/\//i.test(settings.telegramUrl)
       ? settings.telegramUrl
       : 'https://t.me/Hourdrop';
-  const supportEmail = (settings.supportEmail || 'support@valence.casino').trim();
+  const supportEmail = (settings.supportEmail || 'support@hourdrop.casino').trim();
   const appUrl = getSafeAppUrl();
   return { settings, siteName, telegramUrl, supportEmail, appUrl };
 }
@@ -74,9 +74,9 @@ export function getEmailProviderStatus(): EmailProviderStatus {
     const defaultFrom =
       !envFrom &&
       verifiedDomain &&
-      (!supportEmail || supportEmail.toLowerCase() === 'support@valence.casino')
+      (!supportEmail || supportEmail.toLowerCase() === 'support@hourdrop.casino')
         ? `${siteName} <noreply@${verifiedDomain.name}>`
-        : envFrom || `${siteName} <${supportEmail || 'noreply@valence.casino'}>`;
+        : envFrom || `${siteName} <${supportEmail || 'noreply@hourdrop.casino'}>`;
     return {
       configured: true,
       provider: 'resend',
@@ -93,7 +93,7 @@ export function getEmailProviderStatus(): EmailProviderStatus {
   return {
     configured: false,
     provider: 'none',
-    fromAddress: envFrom || `${siteName} <${supportEmail || 'noreply@valence.casino'}>`,
+    fromAddress: envFrom || `${siteName} <${supportEmail || 'noreply@hourdrop.casino'}>`,
   };
 }
 

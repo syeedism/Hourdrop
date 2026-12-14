@@ -11,7 +11,8 @@ export type GameType =
   | 'keno'
   | 'crash'
   | 'slide'
-  | 'color_game';
+  | 'color_game'
+  | 'sands_of_amun';
 export type ColorGameChoice = 'red' | 'green' | 'violet';
 export type GameHouseEdges = Partial<Record<GameType, number>>;
 export type KenoRisk = 'low' | 'medium' | 'high';

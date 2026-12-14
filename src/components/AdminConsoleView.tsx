@@ -135,6 +135,7 @@ const ADMIN_GAME_EDGE_CONFIG: {
   { id: 'crash', label: 'Crash', defaultEdge: 1, note: 'Controls crash point distribution (100 - edge) / r.' },
   { id: 'slide', label: 'Slide', defaultEdge: 1, note: 'Controls landed reel multiplier curve.' },
   { id: 'color_game', label: 'Color Game', defaultEdge: 1, note: 'Scales Red (45%), Green (45%) & Violet (10%) payouts.' },
+  { id: 'sands_of_amun', label: 'Sands of Amun', defaultEdge: 1, note: 'Scales 3×3 payline, scatter, Canopic bonus & Wheel of Ra payouts.' },
 ];
 
 function buildDefaultEdgeDraft(): Record<GameType, string> {
@@ -149,6 +150,7 @@ function buildDefaultEdgeDraft(): Record<GameType, string> {
     crash: '1',
     slide: '1',
     color_game: '1',
+    sands_of_amun: '1',
   };
 }
 
@@ -761,14 +763,14 @@ export function AdminConsoleView({
       const imp = res.imported;
       setLegacyStatus({
         ok: true,
-        text: `Restored into Cloud SQL PostgreSQL: +${imp.createdUsers} new users, ${imp.restoredUsers} updated accounts, ${imp.transactions} transactions, ${imp.bets} bets, ${imp.supportMessages} support messages, ${imp.cashCodes} cash codes.`,
+        text: `Restored into Database: +${imp.createdUsers} new users, ${imp.restoredUsers} updated accounts, ${imp.transactions} transactions, ${imp.bets} bets, ${imp.supportMessages} support messages, ${imp.cashCodes} cash codes.`,
       });
       await fetchOverview();
       await fetchSupportThreads();
     } catch (err) {
       setLegacyStatus({
         ok: false,
-        text: err instanceof Error ? err.message : 'Failed to import legacy data into PostgreSQL.',
+        text: err instanceof Error ? err.message : 'Failed to import legacy data into database.',
       });
     } finally {
       setLegacyImporting(false);
@@ -797,13 +799,13 @@ export function AdminConsoleView({
       const timeLabel = new Date(res.savedAt).toLocaleTimeString();
       setFlushDbMsg({
         ok: true,
-        text: `Saved all data to PostgreSQL at ${timeLabel}: ${res.counts.users} users, ${res.counts.transactions} txs, ${res.counts.bets} bets, ${res.counts.cashCodes} cash codes, ${res.counts.supportMessages} support msgs.`,
+        text: `Saved all data at ${timeLabel}: ${res.counts.users} users, ${res.counts.transactions} txs, ${res.counts.bets} bets, ${res.counts.cashCodes} cash codes, ${res.counts.supportMessages} support msgs.`,
       });
       void fetchOverview();
     } catch (err) {
       setFlushDbMsg({
         ok: false,
-        text: err instanceof Error ? err.message : 'Failed to save state to PostgreSQL.',
+        text: err instanceof Error ? err.message : 'Failed to save database state.',
       });
     } finally {
       setFlushDbBusy(false);
@@ -857,7 +859,7 @@ export function AdminConsoleView({
       onConfigUpdated(res.rainConfig);
       setEdgeMsg({
         ok: true,
-        text: 'House edge & RTP rules saved to PostgreSQL and applied live across all 10 games.',
+        text: 'House edge & RTP rules saved and applied live across all 11 games.',
       });
       void fetchOverview();
     } catch (err) {
@@ -882,7 +884,7 @@ export function AdminConsoleView({
       onConfigUpdated(res.rainConfig);
       setEdgeMsg({
         ok: true,
-        text: 'All 10 game house edges reset to factory defaults.',
+        text: 'All 11 game house edges reset to factory defaults.',
       });
       void fetchOverview();
     } catch (err) {
@@ -913,7 +915,7 @@ export function AdminConsoleView({
       if (res.rainConfig) onConfigUpdated(res.rainConfig);
       setSiteMsg({
         ok: true,
-        text: 'Website settings saved to PostgreSQL and broadcast live.',
+        text: 'Website settings saved and broadcast live.',
       });
       void fetchOverview();
     } catch (err) {
@@ -973,7 +975,7 @@ export function AdminConsoleView({
       if (res.rainConfig) onConfigUpdated(res.rainConfig);
       setEmailAutoMsg({
         ok: true,
-        text: 'Automatic email notification switches saved to PostgreSQL.',
+        text: 'Automatic email notification switches saved.',
       });
     } catch (err) {
       setEmailAutoMsg({
@@ -2008,9 +2010,9 @@ export function AdminConsoleView({
     setPhoneAlertsEnabledPref(true);
     setPhoneAlertsEnabled(true);
     const ok = await sendAdminPhoneNotification({
-      title: 'Valence Admin Alert Ready',
+      title: 'HourDrop Admin Alert Ready',
       body: 'Deposit & withdrawal requests will trigger instant alerts on this phone.',
-      tag: `valence-test-${Date.now()}`,
+      tag: `hourdrop-test-${Date.now()}`,
     });
     setPhoneStatusMsg(
       ok
@@ -2244,7 +2246,7 @@ export function AdminConsoleView({
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
           >
             <Database className="w-3.5 h-3.5" />
-            {flushDbBusy ? 'Saving to PostgreSQL...' : 'Save All to PostgreSQL'}
+            {flushDbBusy ? 'Saving State...' : 'Save All State'}
           </button>
           <button
             type="button"
@@ -2425,10 +2427,10 @@ export function AdminConsoleView({
             <Database className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
             <div className="text-xs space-y-0.5">
               <div className="font-semibold text-slate-900 dark:text-white">
-                Migrated to fresh Cloud SQL PostgreSQL — Restore Old Accounts &amp; Statistics
+                Restore Firestore Accounts &amp; Statistics
               </div>
               <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                Your previous user accounts, balances, wager stats, bets, and transaction logs remain in the old Firestore database. Scan and import them into PostgreSQL with one click.
+                Scan and import saved user accounts, balances, wager stats, bets, and transaction logs from your Firestore database with one click.
               </p>
             </div>
           </div>
@@ -4551,7 +4553,7 @@ export function AdminConsoleView({
                       Website Control, Brand CMS &amp; Feature Switches
                     </h2>
                     <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                      Manage site identity, hero copy, announcements, maintenance mode, cashier/game limits, and welcome bonuses in PostgreSQL.
+                      Manage site identity, hero copy, announcements, maintenance mode, cashier/game limits, and welcome bonuses.
                     </p>
                   </div>
                 </div>
@@ -4989,7 +4991,7 @@ export function AdminConsoleView({
                       onChange={(e) =>
                         setSiteDraft((p) => ({ ...p, supportEmail: e.target.value }))
                       }
-                      placeholder="support@valence.casino"
+                      placeholder="support@hourdrop.casino"
                       className="w-full bg-slate-50 dark:bg-[#111113] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white"
                     />
                   </div>
@@ -5108,7 +5110,7 @@ export function AdminConsoleView({
                       Add your Email Secrets in AI Studio (Settings → Secrets) to start delivering live emails:
                     </div>
                     <p className="text-[11px] leading-relaxed">
-                      Option A (Resend): verify your sending domain in Resend, create a sending-only key, and set <code className="font-mono font-bold">RESEND_API_KEY</code> + <code className="font-mono font-bold">EMAIL_FROM</code> (for sandbox tests use <code className="font-mono">Valence &lt;onboarding@resend.dev&gt;</code>).
+                      Option A (Resend): verify your sending domain in Resend, create a sending-only key, and set <code className="font-mono font-bold">RESEND_API_KEY</code> + <code className="font-mono font-bold">EMAIL_FROM</code> (for sandbox tests use <code className="font-mono">HourDrop &lt;onboarding@resend.dev&gt;</code>).
                       <br />
                       Option B (SMTP / Gmail App Password / Brevo / SendGrid): set <code className="font-mono font-bold">SMTP_HOST</code>, <code className="font-mono font-bold">SMTP_PORT</code> (587 or 465), <code className="font-mono font-bold">SMTP_USER</code>, <code className="font-mono font-bold">SMTP_PASS</code>, and optional <code className="font-mono font-bold">EMAIL_FROM</code>.
                     </p>
@@ -5155,7 +5157,7 @@ export function AdminConsoleView({
                       emailProviderInfo.resendAccessLevel === 'full' &&
                       (!emailProviderInfo.resendDomains || emailProviderInfo.resendDomains.length === 0) && (
                         <div className="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
-                          Resend API key is connected, but no sending domain is verified on your Resend account yet. Add &amp; verify a domain at resend.com/domains (or set <code className="font-mono font-bold">EMAIL_FROM=Valence &lt;onboarding@resend.dev&gt;</code> in Secrets for sandbox testing).
+                          Resend API key is connected, but no sending domain is verified on your Resend account yet. Add &amp; verify a domain at resend.com/domains (or set <code className="font-mono font-bold">EMAIL_FROM=HourDrop &lt;onboarding@resend.dev&gt;</code> in Secrets for sandbox testing).
                         </div>
                       )}
                   </div>
@@ -5481,7 +5483,7 @@ export function AdminConsoleView({
                       Automated Email Delivery Log ({emailLogs.length})
                     </h3>
                     <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                      Persisted PostgreSQL record of deposit, withdrawal, and promotional emails.
+                      Persisted record of deposit, withdrawal, and promotional emails.
                     </p>
                   </div>
                 </div>
@@ -5555,10 +5557,10 @@ export function AdminConsoleView({
                   <Database className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                   <div>
                     <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-                      Legacy Firestore Database Recovery
+                      Firestore Database Recovery
                     </h2>
                     <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                      Read historical accounts, USDT balances, wager statistics, transaction history, recent bets, support chats, cash codes, and rain history from your previous Firestore database and import them permanently into Cloud SQL PostgreSQL.
+                      Read historical accounts, USDT balances, wager statistics, transaction history, recent bets, support chats, cash codes, and rain history from your Firestore database and restore them into the live session.
                     </p>
                   </div>
                 </div>
@@ -5670,8 +5672,8 @@ export function AdminConsoleView({
                     >
                       <UploadCloud className="w-4 h-4" />
                       {legacyImporting
-                        ? 'Importing into PostgreSQL...'
-                        : 'Restore All Data to PostgreSQL'}
+                        ? 'Importing Data...'
+                        : 'Restore All Data'}
                     </button>
                   </div>
                 </div>
@@ -7294,7 +7296,7 @@ export function AdminConsoleView({
                     Per-Game House Edge &amp; RTP Controls
                   </h2>
                   <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                    Configure each game&apos;s house edge (0.1% – 25.0%). Changes persist in PostgreSQL and update live game payouts and Fairness proofs immediately.
+                    Configure each game&apos;s house edge (0.1% – 25.0%). Changes persist and update live game payouts and Fairness proofs immediately.
                   </p>
                 </div>
               </div>
@@ -8068,7 +8070,7 @@ export function AdminConsoleView({
                   maxLength={120}
                   value={tipNote}
                   onChange={(e) => setTipNote(e.target.value)}
-                  placeholder="Thanks for playing on Valence!"
+                  placeholder="Thanks for playing on HourDrop!"
                   className="w-full bg-slate-50 dark:bg-[#111113] border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
                 />
               </div>

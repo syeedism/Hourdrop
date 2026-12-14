@@ -28,6 +28,8 @@ import {
   savePlatformStateDb,
   seedInitialStateToDb,
 } from '../src/db/repository.ts';
+import { isPostgresConfigured, isServerlessRuntime } from '../src/db/index.ts';
+import { trackDbWrite } from '../src/db/writeTracker.ts';
 
 export const ADMIN_EMAIL = 'syeedly@gmail.com';
 export const SERVER_BOOT_ID = `boot_${crypto.randomUUID().slice(0, 12)}`;
@@ -48,6 +50,7 @@ export const ALL_GAME_TYPES: GameType[] = [
   'crash',
   'slide',
   'color_game',
+  'sands_of_amun',
 ];
 
 export const DEFAULT_GAME_HOUSE_EDGES: Record<GameType, number> = {
@@ -61,6 +64,7 @@ export const DEFAULT_GAME_HOUSE_EDGES: Record<GameType, number> = {
   crash: 1,
   slide: 1,
   color_game: 1,
+  sands_of_amun: 1,
 };
 
 export function sanitizeGameHouseEdges(
@@ -89,12 +93,12 @@ export function sanitizeGameHouseEdges(
 }
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
-  siteName: 'Valence',
+  siteName: 'HourDrop',
   heroHeadline: 'Zero-Wager Vault. Instant Provably Fair Play.',
   heroSubtitle:
     'Withdraw deposited Main Wallet USDT anytime with 0x wagering, alongside isolated Rain & Bonus wallets and real-time hourly drops.',
   heroCtaLabel: 'Explore Games',
-  footerTagline: 'Valence · Provably Fair USDT Casino & 3-Wallet Vault',
+  footerTagline: 'HourDrop · Provably Fair USDT Casino & 3-Wallet Vault',
   announcementEnabled: false,
   announcementText: '',
   announcementTone: 'emerald',
@@ -120,7 +124,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   welcomeBonusUsdt: 5,
   welcomeBonusWallet: 'bonus',
   welcomeBonusWagerMult: 3,
-  supportEmail: 'support@valence.casino',
+  supportEmail: 'support@hourdrop.casino',
   telegramUrl: 'https://t.me/Hourdrop',
   discordUrl: '',
   xUrl: '',
@@ -581,6 +585,7 @@ function createInitialStore(): StoreState {
     rainCycleV2Migrated: true,
     defaultUsdtAddressV2Migrated: true,
     wagerRainSeeded: true,
+    hourdropBrandV1Migrated: true,
     currentRainRound: initialRound,
     nextRainAt: now + dropIntervalMinutes * 60_000,
     rainHistory: [],
@@ -595,6 +600,7 @@ function createInitialStore(): StoreState {
 export const store: StoreState = createInitialStore();
 
 let dbLoaded = false;
+let lastDbLoadedAt = 0;
 let dbLoadPromise: Promise<void> | null = null;
 
 export function isDbLoaded(): boolean {
@@ -611,27 +617,31 @@ export async function persistPlatformStateNow(): Promise<void> {
     await platformPersistInFlight;
     return;
   }
-  platformPersistInFlight = (async () => {
-    do {
-      platformPersistQueued = false;
-      await savePlatformStateDb({
-        rainConfig: store.rainConfig,
-        nextRainAt: store.nextRainAt,
-        nextWagerRainAt: store.nextWagerRainAt,
-        pinnedChatMessageId: store.pinnedChatMessageId ?? null,
-        flags: {
-          defaultPromoSeeded: Boolean(store.defaultPromoSeeded),
-          defaultBotsSeeded: Boolean(store.defaultBotsSeeded),
-          rainCycleV2Migrated: Boolean(store.rainCycleV2Migrated),
-          defaultUsdtAddressV2Migrated: Boolean(store.defaultUsdtAddressV2Migrated),
-          wagerRainSeeded: Boolean(store.wagerRainSeeded),
-        },
-      });
-    } while (platformPersistQueued);
-  })().finally(() => {
-    platformPersistInFlight = null;
-  });
-  await platformPersistInFlight;
+  const persistPromise = trackDbWrite(
+    (async () => {
+      do {
+        platformPersistQueued = false;
+        await savePlatformStateDb({
+          rainConfig: store.rainConfig,
+          nextRainAt: store.nextRainAt,
+          nextWagerRainAt: store.nextWagerRainAt,
+          pinnedChatMessageId: store.pinnedChatMessageId ?? null,
+          flags: {
+            defaultPromoSeeded: Boolean(store.defaultPromoSeeded),
+            defaultBotsSeeded: Boolean(store.defaultBotsSeeded),
+            rainCycleV2Migrated: Boolean(store.rainCycleV2Migrated),
+            defaultUsdtAddressV2Migrated: Boolean(store.defaultUsdtAddressV2Migrated),
+            wagerRainSeeded: Boolean(store.wagerRainSeeded),
+            hourdropBrandV1Migrated: Boolean(store.hourdropBrandV1Migrated),
+          },
+        });
+      } while (platformPersistQueued);
+    })().finally(() => {
+      platformPersistInFlight = null;
+    })
+  );
+  platformPersistInFlight = persistPromise;
+  await persistPromise;
 }
 
 async function performInitialDbLoad(): Promise<void> {
@@ -653,6 +663,7 @@ async function performInitialDbLoad(): Promise<void> {
         rainCycleV2Migrated: true,
         defaultUsdtAddressV2Migrated: true,
         wagerRainSeeded: true,
+        hourdropBrandV1Migrated: true,
       },
       bots: Object.values(store.bots),
       promoBanners: store.promoBanners,
@@ -661,10 +672,35 @@ async function performInitialDbLoad(): Promise<void> {
       chatMessages: store.chatMessages,
     });
     dbLoaded = true;
+    lastDbLoadedAt = Date.now();
     return;
   }
 
   const pRow = snapshot.platformRow!;
+  const loadedSiteSettings = sanitizeSiteSettings(
+    pRow.rainConfig.siteSettings,
+    store.rainConfig.siteSettings || DEFAULT_SITE_SETTINGS
+  );
+  let brandMigratedNow = false;
+  if (!pRow.flags?.hourdropBrandV1Migrated) {
+    if (loadedSiteSettings.siteName.trim().toLowerCase() === 'valence') {
+      loadedSiteSettings.siteName = DEFAULT_SITE_SETTINGS.siteName;
+      brandMigratedNow = true;
+    }
+    if (
+      loadedSiteSettings.footerTagline.trim() ===
+      'Valence · Provably Fair USDT Casino & 3-Wallet Vault'
+    ) {
+      loadedSiteSettings.footerTagline = DEFAULT_SITE_SETTINGS.footerTagline;
+      brandMigratedNow = true;
+    }
+    if (loadedSiteSettings.supportEmail.trim().toLowerCase() === 'support@valence.casino') {
+      loadedSiteSettings.supportEmail = DEFAULT_SITE_SETTINGS.supportEmail;
+      brandMigratedNow = true;
+    }
+  }
+  store.hourdropBrandV1Migrated = true;
+
   store.rainConfig = {
     ...store.rainConfig,
     ...pRow.rainConfig,
@@ -672,16 +708,26 @@ async function performInitialDbLoad(): Promise<void> {
       pRow.rainConfig.gameHouseEdges,
       store.rainConfig.gameHouseEdges
     ),
-    siteSettings: sanitizeSiteSettings(
-      pRow.rainConfig.siteSettings,
-      store.rainConfig.siteSettings || DEFAULT_SITE_SETTINGS
-    ),
+    siteSettings: loadedSiteSettings,
     payoutCurrency: 'USDT',
     rates: { USDT: 1 },
   };
   store.nextRainAt = pRow.nextRainAtMs || Date.now() + 60 * 60_000;
   store.nextWagerRainAt = pRow.nextWagerRainAtMs || Date.now() + 60 * 60_000;
   store.pinnedChatMessageId = pRow.pinnedChatMessageId ?? null;
+
+  if (brandMigratedNow || !pRow.flags?.hourdropBrandV1Migrated) {
+    await savePlatformStateDb({
+      rainConfig: store.rainConfig,
+      nextRainAt: store.nextRainAt,
+      nextWagerRainAt: store.nextWagerRainAt,
+      pinnedChatMessageId: store.pinnedChatMessageId ?? null,
+      flags: {
+        ...(pRow.flags || {}),
+        hourdropBrandV1Migrated: true,
+      },
+    });
+  }
 
   store.users = {};
   store.emailIndex = {};
@@ -747,14 +793,18 @@ async function performInitialDbLoad(): Promise<void> {
   }
 
   dbLoaded = true;
+  lastDbLoadedAt = Date.now();
 }
 
-export async function ensureDbLoaded(): Promise<void> {
-  if (dbLoaded) return;
+export async function ensureDbLoaded(forceRefresh = false): Promise<void> {
+  const staleInServerless =
+    isServerlessRuntime() && isPostgresConfigured() && Date.now() - lastDbLoadedAt > 1500;
+  if (dbLoaded && !forceRefresh && !staleInServerless) {
+    return;
+  }
   if (!dbLoadPromise) {
-    dbLoadPromise = performInitialDbLoad().catch((err) => {
+    dbLoadPromise = performInitialDbLoad().finally(() => {
       dbLoadPromise = null;
-      throw err;
     });
   }
   await dbLoadPromise;
@@ -762,12 +812,23 @@ export async function ensureDbLoaded(): Promise<void> {
 
 let platformSyncTimer: NodeJS.Timeout | null = null;
 function schedulePlatformStateSync(): void {
-  if (!dbLoaded || platformSyncTimer) return;
+  if (!dbLoaded) return;
+  if (isServerlessRuntime()) {
+    void trackDbWrite(
+      persistPlatformStateNow().catch((err) => {
+        console.error('[DB] serverless platformState sync failed:', err);
+      })
+    );
+    return;
+  }
+  if (platformSyncTimer) return;
   platformSyncTimer = setTimeout(() => {
     platformSyncTimer = null;
-    void persistPlatformStateNow().catch((err) => {
-      console.error('[DB] background platformState sync failed:', err);
-    });
+    void trackDbWrite(
+      persistPlatformStateNow().catch((err) => {
+        console.error('[DB] background platformState sync failed:', err);
+      })
+    );
   }, 400);
 }
 

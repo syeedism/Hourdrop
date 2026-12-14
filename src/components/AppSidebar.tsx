@@ -157,6 +157,15 @@ const GAME_SHORTCUTS: {
     activeTone:
       'bg-gradient-to-r from-fuchsia-500/20 to-emerald-500/10 border-fuchsia-500/50 text-fuchsia-800 dark:text-fuchsia-300',
   },
+  {
+    id: 'sands_of_amun',
+    label: 'Sands of Amun',
+    tag: '3×3 Slot',
+    icon: Sun,
+    iconBg: 'bg-gradient-to-br from-amber-400 via-yellow-500 to-orange-600 text-stone-950 shadow-xs',
+    activeTone:
+      'bg-gradient-to-r from-amber-500/20 to-yellow-500/10 border-amber-500/50 text-amber-800 dark:text-amber-300',
+  },
 ];
 
 export function AppSidebar({
@@ -269,13 +278,13 @@ export function AppSidebar({
               <span className="w-7 h-7 rounded-lg bg-[#19191B] border border-amber-400/45 overflow-hidden flex items-center justify-center shadow-sm shrink-0">
                 <img
                   src="/assets/aistudio/1797083378671_bf045f2e.jpg"
-                  alt={`${siteSettings?.siteName || 'Valence'} Hub`}
+                  alt={`${siteSettings?.siteName || 'HourDrop'} Hub`}
                   className="w-full h-full object-cover scale-[1.12]"
                 />
               </span>
               <div className="min-w-0">
                 <div className="font-display font-bold text-xs tracking-wide text-stone-900 dark:text-white truncate">
-                  {siteSettings?.siteName || 'Valence'} Hub
+                  {siteSettings?.siteName || 'HourDrop'} Hub
                 </div>
                 <div className="text-[10px] text-stone-500 dark:text-stone-400 truncate">
                   Games &amp; Controls

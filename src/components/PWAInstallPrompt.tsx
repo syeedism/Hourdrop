@@ -51,8 +51,8 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
             ? 'bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/45 text-amber-700 dark:text-amber-300'
             : 'bg-stone-100 hover:bg-stone-200 dark:bg-[#1B1A1E] dark:hover:bg-[#242228] border border-stone-200 dark:border-amber-500/[0.16] text-stone-700 dark:text-stone-200'
         } ${compact ? 'px-2.5 py-1.5 text-[11px]' : 'px-2.5 py-2 text-xs'}`}
-        title={isIOS ? 'Install Valence on iPhone / iPad' : 'Install Valence Android Web App'}
-        aria-label="Install Valence Web App"
+        title={isIOS ? 'Install HourDrop on iPhone / iPad' : 'Install HourDrop Android Web App'}
+        aria-label="Install HourDrop Web App"
       >
         <Download className="w-3.5 h-3.5 shrink-0" />
         <span className={compact ? '' : 'hidden md:inline'}>
@@ -67,7 +67,7 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
               <div className="flex items-center gap-2">
                 <Smartphone className="w-4 h-4 text-amber-500 dark:text-amber-400" />
                 <h3 className="text-sm font-bold text-stone-900 dark:text-white">
-                  {isIOS ? 'Install on iPhone / iPad' : 'Install Valence Android App'}
+                  {isIOS ? 'Install on iPhone / iPad' : 'Install HourDrop Android App'}
                 </h3>
               </div>
               <button
@@ -94,13 +94,13 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
                     <span>button at the bottom bar.</span>
                   </li>
                   <li>
-                    Tap <span className="font-semibold text-stone-900 dark:text-white">Add to Home Screen</span> to launch Valence full-screen.
+                    Tap <span className="font-semibold text-stone-900 dark:text-white">Add to Home Screen</span> to launch HourDrop full-screen.
                   </li>
                 </ol>
               ) : (
                 <ol className="space-y-2 list-decimal pl-4">
                   <li>
-                    Open Valence in <span className="font-semibold text-stone-900 dark:text-white">Chrome</span> or{' '}
+                    Open HourDrop in <span className="font-semibold text-stone-900 dark:text-white">Chrome</span> or{' '}
                     <span className="font-semibold text-stone-900 dark:text-white">Samsung Internet</span> on Android.
                   </li>
                   <li>
@@ -165,8 +165,8 @@ export function PWAInstallCard() {
             </div>
             <p className="text-xs text-stone-600 dark:text-stone-400 leading-relaxed">
               {isInstalled
-                ? 'You are running Valence as an installed standalone mobile app.'
-                : 'Install Valence on your Android home screen for full-screen gameplay, instant launch, and offline shell caching.'}
+                ? 'You are running HourDrop as an installed standalone mobile app.'
+                : 'Install HourDrop on your Android home screen for full-screen gameplay, instant launch, and offline shell caching.'}
             </p>
           </div>
         </div>

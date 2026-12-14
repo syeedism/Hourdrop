@@ -14,7 +14,8 @@ export type GameType =
   | 'keno'
   | 'crash'
   | 'slide'
-  | 'color_game';
+  | 'color_game'
+  | 'sands_of_amun';
 
 export type ColorGameChoice = 'red' | 'green' | 'violet';
 export type GameHouseEdges = Partial<Record<GameType, number>>;
@@ -593,6 +594,7 @@ export interface StoreState {
   rainCycleV2Migrated?: boolean;
   defaultUsdtAddressV2Migrated?: boolean;
   wagerRainSeeded?: boolean;
+  hourdropBrandV1Migrated?: boolean;
   currentRainRound: RainRound | null;
   nextRainAt: number;
   rainHistory: RainRound[];

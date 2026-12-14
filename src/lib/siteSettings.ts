@@ -1,12 +1,12 @@
 import type { GameType, SiteSettings } from '../types';
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
-  siteName: 'Valence',
+  siteName: 'HourDrop',
   heroHeadline: 'Zero-Wager Vault. Instant Provably Fair Play.',
   heroSubtitle:
     'Withdraw deposited Main Wallet USDT anytime with 0x wagering, alongside isolated Rain & Bonus wallets and real-time hourly drops.',
   heroCtaLabel: 'Explore Games',
-  footerTagline: 'Valence · Provably Fair USDT Casino & 3-Wallet Vault',
+  footerTagline: 'HourDrop · Provably Fair USDT Casino & 3-Wallet Vault',
   announcementEnabled: false,
   announcementText: '',
   announcementTone: 'emerald',
@@ -32,7 +32,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   welcomeBonusUsdt: 5,
   welcomeBonusWallet: 'bonus',
   welcomeBonusWagerMult: 3,
-  supportEmail: 'support@valence.casino',
+  supportEmail: 'support@hourdrop.casino',
   telegramUrl: 'https://t.me/Hourdrop',
   discordUrl: '',
   xUrl: '',
@@ -53,4 +53,5 @@ export const ALL_GAME_LABELS: Record<GameType, string> = {
   crash: 'Crash',
   slide: 'Slide',
   color_game: 'Color Game',
+  sands_of_amun: 'Sands of Amun',
 };

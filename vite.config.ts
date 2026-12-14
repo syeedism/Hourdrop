@@ -51,8 +51,8 @@ export default defineConfig(() => {
         includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg', 'notification-sw.js'],
         manifest: {
           id: '/',
-          name: 'Valence — Provably Fair Crypto Gaming',
-          short_name: 'Valence',
+          name: 'HourDrop — Provably Fair Crypto Gaming',
+          short_name: 'HourDrop',
           description:
             'Provably fair crypto gaming, hourly raindrops, multi-currency wallet, 2FA, and live player chat.',
           theme_color: '#111113',

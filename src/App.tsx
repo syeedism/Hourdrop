@@ -14,6 +14,7 @@ import {
   subscribeFirebaseAuth,
   waitForFirebaseAuthReady,
 } from './lib/firebase';
+import { syncClientUserToFirestore } from './lib/firestoreSync';
 import { DEFAULT_SITE_SETTINGS } from './lib/siteSettings';
 import {
   registerNotificationServiceWorker,
@@ -88,10 +89,9 @@ const DEFAULT_RAIN_CONFIG: RainConfig = {
     crash: 1,
     slide: 1,
     color_game: 1,
+    sands_of_amun: 1,
   },
 };
-
-const WEBSOCKETS_ENABLED = import.meta.env.VITE_DISABLE_WEBSOCKETS !== 'true';
 
 function buildUserNotificationsFromTxs(txs: TransactionRecord[]): TxNotification[] {
   return txs
@@ -188,9 +188,18 @@ export default function App() {
   const currentRainRoundRef = useRef<RainRound | null>(null);
   const currentWagerRainRoundRef = useRef<RainRound | null>(null);
   const hasWsConnectedOnceRef = useRef<boolean>(false);
+  const [wsSupported, setWsSupported] = useState<boolean>(true);
+  const wsSupportedRef = useRef<boolean>(true);
 
   useEffect(() => {
     userRef.current = user;
+    if (!user) return;
+    const timer = setTimeout(() => {
+      void syncClientUserToFirestore(user).catch((err) => {
+        console.warn('Firestore profile sync warning:', err);
+      });
+    }, 1500);
+    return () => clearTimeout(timer);
   }, [user]);
 
   useEffect(() => {
@@ -206,7 +215,7 @@ export default function App() {
   }, [currentWagerRainRound]);
 
   useEffect(() => {
-    document.title = `${siteSettings.siteName || 'Valence'} — Provably Fair USDT Casino`;
+    document.title = `${siteSettings.siteName || 'HourDrop'} — Provably Fair USDT Casino`;
   }, [siteSettings.siteName]);
 
   const applySiteSettingsFromPayload = useCallback(
@@ -330,9 +339,14 @@ export default function App() {
         recentBets: BetRecord[];
         onlineCount: number;
         serverBootId?: string;
+        wsSupported?: boolean;
       }>('/api/bootstrap');
 
       lastBootstrapAtRef.current = Date.now();
+      if (typeof res.wsSupported === 'boolean') {
+        wsSupportedRef.current = res.wsSupported;
+        setWsSupported(res.wsSupported);
+      }
       if (res.serverBootId) {
         serverBootIdRef.current = res.serverBootId;
       }
@@ -516,8 +530,7 @@ export default function App() {
       const wgrEnd = currentWagerRainRoundRef.current?.status === 'LIVE' ? currentWagerRainRoundRef.current.endsAt : 0;
       const expiredWaitingRollover =
         (balEnd > 0 && now > balEnd + 3500) || (wgrEnd > 0 && now > wgrEnd + 3500);
-      const staleSync =
-        now - lastBootstrapAtRef.current >= (WEBSOCKETS_ENABLED ? 60_000 : 15_000);
+      const staleSync = now - lastBootstrapAtRef.current >= 60_000;
       if ((expiredWaitingRollover && now - lastBootstrapAtRef.current >= 8_000) || staleSync) {
         void refreshBootstrap();
       }
@@ -533,21 +546,37 @@ export default function App() {
     };
   }, [refreshBootstrap, attemptAutoResume]);
 
+  // Serverless polling fallback when WebSockets are unavailable (e.g. Vercel serverless)
+  useEffect(() => {
+    if (wsSupported) return;
+    const pollTimer = setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
+      void refreshBootstrap();
+    }, 3_500);
+    return () => clearInterval(pollTimer);
+  }, [wsSupported, refreshBootstrap]);
+
   // WebSocket real-time synchronization
   useEffect(() => {
-    if (!WEBSOCKETS_ENABLED) return;
+    if (!wsSupported) {
+      wsRef.current?.close();
+      wsRef.current = null;
+      return;
+    }
 
     let closed = false;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let pingTimer: ReturnType<typeof setInterval> | null = null;
+    let failedConnectAttempts = 0;
 
     const connect = () => {
-      if (closed) return;
+      if (closed || !wsSupportedRef.current) return;
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
       wsRef.current = ws;
 
       ws.onopen = () => {
+        failedConnectAttempts = 0;
         const token = getSessionToken();
         if (token) {
           ws.send(JSON.stringify({ type: 'auth', token }));
@@ -686,7 +715,7 @@ export default function App() {
               void sendAdminPhoneNotification({
                 title: `New ${actionLabel} Request ($${alert.amount.toFixed(2)} USDT)`,
                 body: `${alert.username} requested a ${actionLabel.toLowerCase()} of $${alert.amount.toFixed(2)} USDT${alert.network ? ` (${alert.network})` : ''}. Tap to review in Admin Console.`,
-                tag: `valence-tx-${alert.txId}`,
+                tag: `hourdrop-tx-${alert.txId}`,
               });
             }
           } else if (payload.event === 'bet:new') {
@@ -791,7 +820,13 @@ export default function App() {
           clearInterval(pingTimer);
           pingTimer = null;
         }
-        if (!closed) {
+        if (!closed && wsSupportedRef.current) {
+          failedConnectAttempts += 1;
+          if (!hasWsConnectedOnceRef.current && failedConnectAttempts >= 2) {
+            wsSupportedRef.current = false;
+            setWsSupported(false);
+            return;
+          }
           reconnectTimer = setTimeout(connect, 2000);
         }
       };
@@ -805,7 +840,7 @@ export default function App() {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       wsRef.current?.close();
     };
-  }, [applySiteSettingsFromPayload, refreshBootstrap, showRainJoinedNotification]);
+  }, [wsSupported, applySiteSettingsFromPayload, refreshBootstrap, showRainJoinedNotification]);
 
   useEffect(() => {
     const ws = wsRef.current;
@@ -867,7 +902,7 @@ export default function App() {
 
   return (
     <div className="min-h-dvh w-full max-w-full overflow-x-clip bg-[#FAF6F0] dark:bg-[#111113] text-stone-900 dark:text-stone-100 flex flex-col transition-colors duration-200">
-      <StartupSplash siteName={siteSettings.siteName || 'Valence'} />
+      <StartupSplash siteName={siteSettings.siteName || 'HourDrop'} />
       <div className="h-[3px] w-full valence-spectrum-bar shrink-0" />
       <header className="sticky top-0 z-40 bg-white/95 dark:bg-[#161518]/95 backdrop-blur-md border-b border-stone-200 dark:border-amber-500/[0.14]">
         <div className="h-12 sm:h-14 px-3 sm:px-5 flex items-center justify-between gap-2 sm:gap-3">
@@ -888,12 +923,12 @@ export default function App() {
               <span className="w-8 h-8 rounded-xl bg-[#19191B] border border-amber-400/50 flex items-center justify-center shadow-[0_0_16px_-4px_rgba(245,158,11,0.45)] transition-transform duration-200 group-hover:scale-105 relative overflow-hidden shrink-0">
                 <img
                   src="/assets/aistudio/1797083378671_bf045f2e.jpg"
-                  alt={`${siteSettings.siteName || 'Valence'} logo`}
+                  alt={`${siteSettings.siteName || 'HourDrop'} logo`}
                   className="w-full h-full object-cover scale-[1.12]"
                 />
               </span>
               <span className="font-display text-lg sm:text-xl font-extrabold tracking-tight bg-gradient-to-r from-red-600 via-amber-600 to-orange-500 dark:from-red-400 dark:via-amber-300 dark:to-orange-400 bg-clip-text text-transparent">
-                {siteSettings.siteName || 'Valence'}
+                {siteSettings.siteName || 'HourDrop'}
               </span>
             </button>
           </div>
@@ -1239,7 +1274,7 @@ export default function App() {
           <footer className="mt-8 pt-4 border-t border-stone-200 dark:border-amber-500/[0.12] flex flex-wrap items-center justify-between gap-3 text-[11px] text-stone-500 dark:text-stone-400">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-semibold text-slate-700 dark:text-slate-300">
-                {siteSettings.siteName || 'Valence'}
+                {siteSettings.siteName || 'HourDrop'}
               </span>
               {siteSettings.footerTagline && (
                 <>

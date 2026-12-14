@@ -1,6 +1,8 @@
 {
-  "name": "Valence",
+  "name": "HourDrop",
   "description": "Provably fair crypto gaming, hourly 0.3% balance airdrop, multi-currency wallet, automatic KYC, 2FA, and live player chat.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

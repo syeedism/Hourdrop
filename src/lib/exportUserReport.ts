@@ -91,7 +91,7 @@ export async function downloadUserStatsImage(details: AdminUserDetailResponse): 
 
   ctx.fillStyle = '#34D399';
   ctx.font = '700 15px ui-monospace, SFMono-Regular, Menlo, monospace';
-  ctx.fillText('VALENCE · ADMIN USER FULL STATISTICS REPORT', 56, 62);
+  ctx.fillText('HOURDROP · ADMIN USER FULL STATISTICS REPORT', 56, 62);
 
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '700 28px system-ui, -apple-system, sans-serif';
@@ -260,7 +260,7 @@ export async function downloadUserStatsImage(details: AdminUserDetailResponse): 
       else reject(new Error('Failed to encode PNG image.'));
     }, 'image/png');
   });
-  triggerBlobDownload(blob, `valence-user-stats-${sanitizeFilename(u.username)}.png`);
+  triggerBlobDownload(blob, `hourdrop-user-stats-${sanitizeFilename(u.username)}.png`);
 }
 
 export function downloadUserStatsPdf(details: AdminUserDetailResponse): void {
@@ -284,7 +284,7 @@ export function downloadUserStatsPdf(details: AdminUserDetailResponse): void {
   doc.setTextColor(52, 211, 153);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
-  doc.text('VALENCE · ADMIN USER FULL STATISTICS REPORT', margin + 16, y + 22);
+  doc.text('HOURDROP · ADMIN USER FULL STATISTICS REPORT', margin + 16, y + 22);
 
   doc.setTextColor(255, 255, 255);
   doc.setFontSize(16);
@@ -424,7 +424,7 @@ export function downloadUserStatsPdf(details: AdminUserDetailResponse): void {
     });
   }
 
-  doc.save(`valence-user-stats-${sanitizeFilename(u.username)}.pdf`);
+  doc.save(`hourdrop-user-stats-${sanitizeFilename(u.username)}.pdf`);
 }
 
 export async function downloadAllUsersStatsImage(users: AdminUserRow[]): Promise<void> {
@@ -445,7 +445,7 @@ export async function downloadAllUsersStatsImage(users: AdminUserRow[]): Promise
   drawRoundedRect(ctx, 28, 24, width - 56, 86, 14, '#131722', '#334155');
   ctx.fillStyle = '#34D399';
   ctx.font = '700 14px ui-monospace, SFMono-Regular, Menlo, monospace';
-  ctx.fillText('VALENCE · ALL REGISTERED USERS FULL STATISTICS', 50, 54);
+  ctx.fillText('HOURDROP · ALL REGISTERED USERS FULL STATISTICS', 50, 54);
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '700 22px system-ui, sans-serif';
   ctx.fillText(
@@ -515,7 +515,7 @@ export async function downloadAllUsersStatsImage(users: AdminUserRow[]): Promise
       else reject(new Error('Failed to encode PNG image.'));
     }, 'image/png');
   });
-  triggerBlobDownload(blob, `valence-all-users-stats-${Date.now()}.png`);
+  triggerBlobDownload(blob, `hourdrop-all-users-stats-${Date.now()}.png`);
 }
 
 export function downloadAllUsersStatsPdf(users: AdminUserRow[]): void {
@@ -531,7 +531,7 @@ export function downloadAllUsersStatsPdf(users: AdminUserRow[]): void {
     doc.setTextColor(52, 211, 153);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(10);
-    doc.text('VALENCE · ALL USERS STATISTICS FULL DETAIL', margin + 14, y + 18);
+    doc.text('HOURDROP · ALL USERS STATISTICS FULL DETAIL', margin + 14, y + 18);
     doc.setTextColor(255, 255, 255);
     doc.setFont('courier', 'normal');
     doc.setFontSize(9);
@@ -593,5 +593,5 @@ export function downloadAllUsersStatsPdf(users: AdminUserRow[]): void {
     y += 18;
   });
 
-  doc.save(`valence-all-users-stats-${Date.now()}.pdf`);
+  doc.save(`hourdrop-all-users-stats-${Date.now()}.pdf`);
 }

@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { WebSocketServer } from 'ws';
 import { createServer as createViteServer } from 'vite';
+import { createApiApp } from './server/app.ts';
 import { verifySessionToken } from './server/cryptoUtils.ts';
-import { createApiRouter } from './server/routes.ts';
 import {
   getOnlineUserCount,
   getWagerRaceSummaries,
@@ -60,11 +60,7 @@ async function resolveWsTokenUserId(token: string | null | undefined): Promise<s
 }
 
 async function bootstrap() {
-  const app = express();
-  app.set('trust proxy', 1);
-  app.use(express.json({ limit: '10mb' }));
-
-  app.use('/api', createApiRouter());
+  const app = createApiApp();
 
   const vitePromise = !isProd
     ? createViteServer({
@@ -214,11 +210,11 @@ async function bootstrap() {
   startOnchainDepositWatcher();
 
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`Valence server listening on http://0.0.0.0:${PORT}`);
+    console.log(`HourDrop server listening on http://0.0.0.0:${PORT}`);
   });
 }
 
 bootstrap().catch((err) => {
-  console.error('Failed to start Valence server:', err);
+  console.error('Failed to start HourDrop server:', err);
   process.exit(1);
 });

@@ -645,7 +645,7 @@ service cloud.firestore {
         data.userId is string && data.userId.size() >= 3 && data.userId.size() <= 128 &&
         data.username is string && data.username.size() >= 1 && data.username.size() <= 40 &&
         (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 180000)) &&
-        data.game is string && data.game in ['mines', 'dice', 'tower', 'blackjack', 'baccarat', 'limbo', 'keno', 'crash', 'slide', 'color_game'] &&
+        data.game is string && data.game in ['mines', 'dice', 'tower', 'blackjack', 'baccarat', 'limbo', 'keno', 'crash', 'slide', 'color_game', 'sands_of_amun'] &&
         data.currency is string && data.currency == 'USDT' &&
         (!('walletType' in data) || (data.walletType is string && data.walletType.size() <= 16)) &&
         data.betAmount is number && data.betAmount >= 0 &&

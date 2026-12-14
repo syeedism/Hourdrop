@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Spade,
+  Sun,
   TrendingUp,
   Volume2,
   VolumeX,
@@ -41,6 +42,7 @@ const DEFAULT_GAME_HOUSE_EDGES: Record<GameType, number> = {
   crash: 1,
   slide: 1,
   color_game: 1,
+  sands_of_amun: 1,
 };
 
 interface GamesHubProps {
@@ -139,6 +141,13 @@ const GAME_CARDS: {
     icon: Palette,
     iconWrap: 'bg-gradient-to-br from-red-500 to-orange-500 text-white',
   },
+  {
+    id: 'sands_of_amun',
+    label: 'Sands of Amun',
+    subtitle: '3×3 Slot',
+    icon: Sun,
+    iconWrap: 'bg-gradient-to-br from-amber-400 via-yellow-500 to-orange-600 text-stone-950',
+  },
 ];
 
 export function GamesHub({
@@ -205,7 +214,7 @@ export function GamesHub({
         </div>
       </div>
 
-      {/* 10 Provably Fair Games Grid — clicking opens dedicated Game Window */}
+      {/* 11 Provably Fair Games Grid — clicking opens dedicated Game Window */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
         {GAME_CARDS.map((card) => {
           const Icon = card.icon;
@@ -288,7 +297,7 @@ export function GamesHub({
                     className="hover:bg-stone-50 dark:hover:bg-white/[0.03] transition-colors"
                   >
                     <td className="py-2.5 px-4 font-medium capitalize text-stone-900 dark:text-stone-200">
-                      {b.game.replace('_', ' ')}
+                      {b.game.replace(/_/g, ' ')}
                       {b.walletType === 'rain' && (
                         <span className="ml-1.5 text-[10px] font-mono text-cyan-600 dark:text-cyan-400">
                           · Rain

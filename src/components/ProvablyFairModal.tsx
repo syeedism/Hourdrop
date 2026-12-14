@@ -236,7 +236,7 @@ export function ProvablyFairModal({
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">In-Browser Outcome Verifier</h3>
             {inspectBet && (
               <div className="text-xs text-slate-700 dark:text-slate-300 bg-white dark:bg-[#18171A] border border-stone-200 dark:border-amber-500/[0.14] rounded-lg px-3 py-2">
-                Inspecting <span className="font-semibold capitalize text-slate-900 dark:text-white">{inspectBet.game}</span> bet{' '}
+                Inspecting <span className="font-semibold capitalize text-slate-900 dark:text-white">{inspectBet.game.replace(/_/g, ' ')}</span> bet{' '}
                 <span className="font-mono text-slate-500 dark:text-slate-400">#{inspectBet.id}</span> — {inspectBet.summary}
                 {!inspectBet.serverSeedRevealed && (
                   <span className="block text-[11px] text-yellow-700 dark:text-yellow-400 mt-1">
@@ -264,6 +264,7 @@ export function ProvablyFairModal({
                   <option value="color_game">Color Game</option>
                   <option value="blackjack">Blackjack</option>
                   <option value="baccarat">Baccarat</option>
+                  <option value="sands_of_amun">Sands of Amun</option>
                 </select>
               </div>
               <div>

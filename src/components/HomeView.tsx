@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Spade,
+  Sun,
   Swords,
   TrendingUp,
   Trophy,
@@ -136,6 +137,13 @@ const ORIGINAL_CASINO_GAMES: {
     icon: Palette,
     iconBg: 'bg-gradient-to-br from-red-500 to-orange-500 text-white shadow-xs',
   },
+  {
+    id: 'sands_of_amun',
+    name: 'Sands of Amun',
+    tagline: '3×3 Egyptian slot with expanding Anubis jackpots & Free Spins',
+    icon: Sun,
+    iconBg: 'bg-gradient-to-br from-amber-400 via-yellow-500 to-orange-600 text-stone-950 shadow-xs',
+  },
 ];
 
 const DEFAULT_HOME_HOUSE_EDGES: Record<GameType, number> = {
@@ -149,6 +157,7 @@ const DEFAULT_HOME_HOUSE_EDGES: Record<GameType, number> = {
   crash: 1,
   slide: 1,
   color_game: 1,
+  sands_of_amun: 1,
 };
 
 function CasinoHologramSvg({ className = '' }: { className?: string }) {
@@ -371,7 +380,7 @@ export function HomeView({
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [failedZoneImgs, setFailedZoneImgs] = useState<Partial<Record<HomeFolderId, boolean>>>({});
   const [openFolder, setOpenFolder] = useState<HomeFolderId | null>(null);
-  const brandName = siteSettings?.siteName || 'Valence';
+  const brandName = siteSettings?.siteName || 'HourDrop';
 
   const markZoneImgFailed = (id: HomeFolderId) => {
     setFailedZoneImgs((prev) => ({ ...prev, [id]: true }));
@@ -530,14 +539,14 @@ export function HomeView({
                         Original Zone
                       </h3>
                       <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-400 leading-relaxed">
-                        All 10 provably fair originals inside one clean zone.
+                        All {ORIGINAL_CASINO_GAMES.length} provably fair originals inside one clean zone.
                       </p>
                     </div>
 
                     <div className="pt-4 border-t border-stone-200 dark:border-amber-500/[0.14] flex items-center justify-between text-xs font-mono">
                       <span className="inline-flex items-center gap-1.5 text-stone-600 dark:text-stone-300">
                         <ShieldCheck className="w-3.5 h-3.5 text-amber-500" />
-                        <span className="tabular-nums">10 Games</span>
+                        <span className="tabular-nums">{ORIGINAL_CASINO_GAMES.length} Games</span>
                       </span>
                       <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-yellow-400 via-amber-400 to-orange-500 group-hover:brightness-105 text-stone-950 font-sans font-bold text-xs shadow-xs transition-all">
                         <span>Open</span>

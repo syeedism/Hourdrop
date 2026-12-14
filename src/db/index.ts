@@ -6,20 +6,78 @@ declare global {
   var _postgresPool: Pool | undefined;
 }
 
+export function isServerlessRuntime(): boolean {
+  return Boolean(
+    process.env['VERCEL'] === '1' ||
+      process.env['VERCEL_ENV'] ||
+      process.env['AWS_LAMBDA_FUNCTION_NAME']
+  );
+}
+
+export function getPostgresConnectionString(): string | null {
+  const candidates = [
+    process.env['DATABASE_URL'],
+    process.env['POSTGRES_URL'],
+    process.env['POSTGRES_PRISMA_URL'],
+    process.env['POSTGRES_URL_NON_POOLING'],
+  ];
+  for (const raw of candidates) {
+    if (raw && raw.trim()) {
+      return raw.trim();
+    }
+  }
+  return null;
+}
+
+export function isPostgresConfigured(): boolean {
+  if (getPostgresConnectionString()) {
+    return true;
+  }
+  return Boolean(
+    process.env['SQL_HOST'] &&
+      process.env['SQL_DB_NAME'] &&
+      process.env['SQL_USER']
+  );
+}
+
+function shouldUseSsl(connectionString: string): boolean {
+  if (/sslmode=disable/i.test(connectionString)) return false;
+  if (/sslmode=require|sslmode=verify|neon\.tech|supabase\.co|vercel-storage\.com/i.test(connectionString)) {
+    return true;
+  }
+  return !/localhost|127\.0\.0\.1/i.test(connectionString);
+}
+
 export const createPool = () => {
+  if (!isPostgresConfigured()) {
+    return null;
+  }
   if (!global._postgresPool) {
-    global._postgresPool = new Pool({
-      host: process.env['SQL_HOST'],
-      user: process.env['SQL_USER'],
-      password: process.env['SQL_PASSWORD'],
-      database: process.env['SQL_DB_NAME'],
-      max: 10,
-      idleTimeoutMillis: 20_000,
-      connectionTimeoutMillis: 15_000,
-      allowExitOnIdle: true,
-      keepAlive: true,
-      keepAliveInitialDelayMillis: 10_000,
-    });
+    const connectionString = getPostgresConnectionString();
+    const serverless = isServerlessRuntime();
+    global._postgresPool = connectionString
+      ? new Pool({
+          connectionString,
+          ssl: shouldUseSsl(connectionString) ? { rejectUnauthorized: false } : undefined,
+          max: serverless ? 3 : 10,
+          idleTimeoutMillis: serverless ? 10_000 : 20_000,
+          connectionTimeoutMillis: 15_000,
+          allowExitOnIdle: true,
+          keepAlive: true,
+          keepAliveInitialDelayMillis: 10_000,
+        })
+      : new Pool({
+          host: process.env['SQL_HOST'],
+          user: process.env['SQL_USER'],
+          password: process.env['SQL_PASSWORD'],
+          database: process.env['SQL_DB_NAME'],
+          max: serverless ? 3 : 10,
+          idleTimeoutMillis: serverless ? 10_000 : 20_000,
+          connectionTimeoutMillis: 15_000,
+          allowExitOnIdle: true,
+          keepAlive: true,
+          keepAliveInitialDelayMillis: 10_000,
+        });
 
     global._postgresPool.on('error', (err: Error & { code?: string }) => {
       const code = String(err?.code || '');
@@ -49,4 +107,6 @@ export const createPool = () => {
 };
 
 const pool = createPool();
-export const db = drizzle(pool, { schema });
+export const db = pool
+  ? drizzle(pool, { schema })
+  : (null as unknown as ReturnType<typeof drizzle<typeof schema>>);

@@ -413,7 +413,7 @@
         "userId": { "type": "string", "minLength": 3, "maxLength": 128 },
         "username": { "type": "string", "minLength": 1, "maxLength": 40 },
         "avatarUrl": { "type": "string", "maxLength": 180000 },
-        "game": { "type": "string", "enum": ["mines", "dice", "tower", "blackjack", "baccarat", "limbo", "keno", "crash", "slide", "color_game"] },
+        "game": { "type": "string", "enum": ["mines", "dice", "tower", "blackjack", "baccarat", "limbo", "keno", "crash", "slide", "color_game", "sands_of_amun"] },
         "currency": { "type": "string", "enum": ["USDT"] },
         "walletType": { "type": "string", "maxLength": 16 },
         "betAmount": { "type": "number" },

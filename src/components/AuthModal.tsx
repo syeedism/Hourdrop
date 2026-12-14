@@ -23,7 +23,7 @@ export function AuthModal({
   onClose,
   onAuthenticated,
   registrationsOpen = true,
-  siteName = 'Valence',
+  siteName = 'HourDrop',
 }: AuthModalProps) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [username, setUsername] = useState('');

@@ -1829,7 +1829,7 @@ export function startWagerRace(params: {
 
   const race: WagerRaceRecord = {
     id: `RACE-${Math.floor(now / 1000)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
-    title: params.title.trim().slice(0, 90) || 'Valence Wager Race',
+    title: params.title.trim().slice(0, 90) || 'HourDrop Wager Race',
     prizePoolUsdt: Number(Math.max(1, params.prizePoolUsdt).toFixed(2)),
     prizeSplits: normalizedSplits,
     minOdd: Math.max(1.01, Number(params.minOdd || 1.2)),

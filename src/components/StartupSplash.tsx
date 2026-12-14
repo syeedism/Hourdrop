@@ -4,9 +4,13 @@ interface StartupSplashProps {
   siteName?: string;
 }
 
-export function StartupSplash({ siteName = 'Valence' }: StartupSplashProps) {
+export function StartupSplash({ siteName = 'HourDrop' }: StartupSplashProps) {
   const [exiting, setExiting] = useState(false);
-  const [dismissed, setDismissed] = useState(false);
+  const [dismissed, setDismissed] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('autostart') === '1'
+  );
 
   useEffect(() => {
     const prefersReduced =

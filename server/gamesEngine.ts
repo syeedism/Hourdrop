@@ -33,6 +33,29 @@ import type {
   UserRecord,
   WalletType,
 } from './types.ts';
+import {
+  DEFAULT_GRID,
+  JACKPOT_BASE_MULTIPLIERS,
+  JACKPOT_CAP_MULTIPLIERS,
+  PAYLINES,
+  pickWeightedSandsSymbol,
+  SANDS_BET_OPTIONS,
+  SYMBOLS as SANDS_SYMBOLS,
+  WHEEL_OF_RA_SEGMENTS,
+  WHEEL_SEGMENT_WEIGHTS,
+} from '../src/components/games/sandsOfAmun/constants.ts';
+import type {
+  CanopicBonusState,
+  CanopicJarItem,
+  GridCoord,
+  JackpotPools,
+  JackpotTier,
+  PaylineWin,
+  SlotGameState,
+  SpinResult,
+  SymbolId,
+  WheelOfRaState,
+} from '../src/components/games/sandsOfAmun/types.ts';
 
 export function getGameHouseEdgePercent(game: GameType): number {
   const configured = store.rainConfig.gameHouseEdges?.[game];
@@ -155,7 +178,12 @@ function capGamePayout(currency: Currency, payout: number): number {
 }
 
 function clearDustWagerIfDepleted(user: UserRecord, walletType: WalletType): void {
-  if (user.activeMines || user.activeTower || user.activeBlackjack) return;
+  const sandsSession = sandsOfAmunSessions.get(user.id);
+  const hasActiveSands =
+    Boolean(sandsSession?.canopicBonus?.active) ||
+    Boolean(sandsSession?.wheelOfRa?.active) ||
+    (sandsSession?.freeSpinsRemaining || 0) > 0;
+  if (user.activeMines || user.activeTower || user.activeBlackjack || hasActiveSands) return;
   if (walletType === 'bonus' && (user.bonusBalanceUsdt || 0) < 0.01) {
     user.bonusWagerRemainingUsd = 0;
     user.bonusWagerTargetUsd = 0;
@@ -1711,11 +1739,847 @@ export async function playColorGame(
 }
 
 // =======================
+// 11. SANDS OF AMUN (3x3 Slot, Canopic Bonus, Wheel of Ra Jackpots)
+// =======================
+interface SandsServerCanopicBonus extends CanopicBonusState {
+  walletType: WalletType;
+  serverSeedHash: string;
+  clientSeed: string;
+  nonce: number;
+}
+
+interface SandsServerWheelOfRa extends WheelOfRaState {
+  walletType: WalletType;
+  serverSeedHash: string;
+  clientSeed: string;
+  nonce: number;
+}
+
+interface SandsUserSession {
+  bet: number;
+  grid: SymbolId[][];
+  expandedColumns: { col: number; symbol: 'WILD' | 'JACKPOT' }[];
+  freeSpinsRemaining: number;
+  freeSpinsTotal: number;
+  freeSpinMultiplier: number;
+  freeSpinsWinTotal: number;
+  freeSpinBetAmount: number;
+  freeSpinWalletType: WalletType;
+  scarabMeter: number;
+  lastSpin: SpinResult | null;
+  canopicBonus: SandsServerCanopicBonus | null;
+  wheelOfRa: SandsServerWheelOfRa | null;
+  totalSpins: number;
+  totalWagered: number;
+  totalWon: number;
+  biggestWin: number;
+}
+
+const sandsJackpotMultipliers: JackpotPools = { ...JACKPOT_BASE_MULTIPLIERS };
+const sandsOfAmunSessions = new Map<string, SandsUserSession>();
+
+function cloneSandsGrid(grid: SymbolId[][]): SymbolId[][] {
+  return grid.map((col) => [...col]);
+}
+
+function getOrCreateSandsSession(userId: string): SandsUserSession {
+  let s = sandsOfAmunSessions.get(userId);
+  if (!s) {
+    s = {
+      bet: 1,
+      grid: cloneSandsGrid(DEFAULT_GRID),
+      expandedColumns: [],
+      freeSpinsRemaining: 0,
+      freeSpinsTotal: 0,
+      freeSpinMultiplier: 1,
+      freeSpinsWinTotal: 0,
+      freeSpinBetAmount: 1,
+      freeSpinWalletType: 'main',
+      scarabMeter: 2,
+      lastSpin: null,
+      canopicBonus: null,
+      wheelOfRa: null,
+      totalSpins: 0,
+      totalWagered: 0,
+      totalWon: 0,
+      biggestWin: 0,
+    };
+    sandsOfAmunSessions.set(userId, s);
+  }
+  return s;
+}
+
+export function hasActiveSandsOfAmunBonus(userId: string, walletType?: WalletType): boolean {
+  const s = sandsOfAmunSessions.get(userId);
+  if (!s) return false;
+  const activeBonus = Boolean(s.canopicBonus?.active || s.wheelOfRa?.active || s.freeSpinsRemaining > 0);
+  if (!activeBonus) return false;
+  if (!walletType) return true;
+  if (s.canopicBonus?.active && s.canopicBonus.walletType === walletType) return true;
+  if (s.wheelOfRa?.active && s.wheelOfRa.walletType === walletType) return true;
+  if (s.freeSpinsRemaining > 0 && s.freeSpinWalletType === walletType) return true;
+  return false;
+}
+
+function computeSandsJackpotPools(bet: number): JackpotPools {
+  const cleanBet = Math.max(0.01, bet);
+  return {
+    MINI: roundCrypto('USDT', cleanBet * sandsJackpotMultipliers.MINI),
+    MINOR: roundCrypto('USDT', cleanBet * sandsJackpotMultipliers.MINOR),
+    MAJOR: roundCrypto('USDT', cleanBet * sandsJackpotMultipliers.MAJOR),
+    GRAND: roundCrypto('USDT', cleanBet * sandsJackpotMultipliers.GRAND),
+  };
+}
+
+function sanitizeCanopicForClient(bonus: SandsServerCanopicBonus | null): CanopicBonusState | null {
+  if (!bonus) return null;
+  return {
+    active: bonus.active,
+    completed: bonus.completed,
+    jars: bonus.jars.map((j) =>
+      j.opened || bonus.completed
+        ? { ...j }
+        : { index: j.index, opened: false, rewardType: 'COINS', value: 0, label: 'Sealed Jar' }
+    ),
+    collectedCoins: bonus.collectedCoins,
+    multiplier: bonus.multiplier,
+    extraFreeSpins: bonus.extraFreeSpins,
+    hasScarabKey: bonus.hasScarabKey,
+    picksRemaining: bonus.picksRemaining,
+    totalAwarded: bonus.totalAwarded,
+    baseBet: bonus.baseBet,
+  };
+}
+
+function sanitizeWheelForClient(wheel: SandsServerWheelOfRa | null): WheelOfRaState | null {
+  if (!wheel) return null;
+  return {
+    active: wheel.active,
+    spun: wheel.spun,
+    completed: wheel.completed,
+    segments: wheel.segments,
+    winningSegmentIndex: wheel.spun ? wheel.winningSegmentIndex : null,
+    awardedAmount: wheel.spun ? wheel.awardedAmount : 0,
+    awardedTier: wheel.spun ? wheel.awardedTier : null,
+    baseBet: wheel.baseBet,
+  };
+}
+
+export function getSandsOfAmunState(
+  user?: UserRecord,
+  walletType: WalletType = 'main',
+  requestedBet?: number
+): SlotGameState {
+  const cleanReqBet =
+    typeof requestedBet === 'number' && Number.isFinite(requestedBet) && requestedBet >= 0.01
+      ? roundCrypto('USDT', requestedBet)
+      : undefined;
+
+  if (!user) {
+    const bet = cleanReqBet ?? 1;
+    return {
+      balance: 0,
+      bet,
+      betOptions: [...SANDS_BET_OPTIONS],
+      currency: 'USDT',
+      grid: cloneSandsGrid(DEFAULT_GRID),
+      expandedColumns: [],
+      phase: 'IDLE',
+      freeSpinsRemaining: 0,
+      freeSpinsTotal: 0,
+      freeSpinMultiplier: 1,
+      freeSpinsWinTotal: 0,
+      scarabMeter: 2,
+      scarabMeterMax: 6,
+      jackpots: computeSandsJackpotPools(bet),
+      jackpotMultipliers: { ...sandsJackpotMultipliers },
+      lastSpin: null,
+      canopicBonus: null,
+      wheelOfRa: null,
+      totalSpins: 0,
+      totalWagered: 0,
+      totalWon: 0,
+      biggestWin: 0,
+    };
+  }
+
+  const s = getOrCreateSandsSession(user.id);
+  if (cleanReqBet !== undefined && s.freeSpinsRemaining === 0 && !s.canopicBonus?.active && !s.wheelOfRa?.active) {
+    s.bet = cleanReqBet;
+  }
+  const displayBet = s.freeSpinsRemaining > 0 ? s.freeSpinBetAmount : s.bet;
+  const phase = s.wheelOfRa?.active
+    ? 'WHEEL_MINIGAME'
+    : s.canopicBonus?.active
+      ? 'BONUS_MINIGAME'
+      : 'IDLE';
+
+  return {
+    balance: getWalletBalance(user, walletType),
+    bet: displayBet,
+    betOptions: [...SANDS_BET_OPTIONS],
+    currency: 'USDT',
+    grid: cloneSandsGrid(s.grid),
+    expandedColumns: [...s.expandedColumns],
+    phase,
+    freeSpinsRemaining: s.freeSpinsRemaining,
+    freeSpinsTotal: s.freeSpinsTotal,
+    freeSpinMultiplier: s.freeSpinMultiplier,
+    freeSpinsWinTotal: roundCrypto('USDT', s.freeSpinsWinTotal),
+    scarabMeter: s.scarabMeter,
+    scarabMeterMax: 6,
+    jackpots: computeSandsJackpotPools(displayBet),
+    jackpotMultipliers: { ...sandsJackpotMultipliers },
+    lastSpin: s.lastSpin,
+    canopicBonus: sanitizeCanopicForClient(s.canopicBonus),
+    wheelOfRa: sanitizeWheelForClient(s.wheelOfRa),
+    totalSpins: s.totalSpins,
+    totalWagered: roundCrypto('USDT', s.totalWagered),
+    totalWon: roundCrypto('USDT', s.totalWon),
+    biggestWin: roundCrypto('USDT', s.biggestWin),
+  };
+}
+
+function generateSandsOfAmunRawGrid(
+  serverSeed: string,
+  clientSeed: string,
+  nonce: number,
+  isFreeSpin: boolean
+): SymbolId[][] {
+  const grid: SymbolId[][] = [];
+  for (let col = 0; col < 3; col++) {
+    const column: SymbolId[] = [];
+    let hasScatterInCol = false;
+    for (let row = 0; row < 3; row++) {
+      const step = col * 3 + row;
+      let sym = pickWeightedSandsSymbol(fairFloat(serverSeed, clientSeed, nonce, step), isFreeSpin);
+      if (sym === 'SCATTER' && hasScatterInCol) {
+        sym = 'EYE';
+      }
+      if (sym === 'SCATTER') hasScatterInCol = true;
+      column.push(sym);
+    }
+    grid.push(column);
+  }
+  return grid;
+}
+
+function formatUsdtJarLabel(amount: number): string {
+  return `$${amount.toFixed(amount >= 10 ? 2 : 2)} USDT`;
+}
+
+export async function spinSandsOfAmun(
+  user: UserRecord,
+  currency: Currency,
+  rawBetAmount: number,
+  walletType: WalletType = 'main'
+) {
+  if (user.suspended) throw new Error('Account is suspended.');
+  const settings = store.rainConfig.siteSettings;
+  if (settings?.maintenanceMode && !user.isAdmin) {
+    throw new Error(settings.maintenanceMessage || 'Platform maintenance is in progress.');
+  }
+  if (settings?.disabledGames?.includes('sands_of_amun')) {
+    throw new Error('SANDS OF AMUN is currently paused by Admin.');
+  }
+
+  const s = getOrCreateSandsSession(user.id);
+  if (s.canopicBonus?.active) {
+    throw new Error('Complete or collect your active Chamber of Canopic Jars bonus first.');
+  }
+  if (s.wheelOfRa?.active) {
+    throw new Error('Complete or collect your active Wheel of Ra bonus first.');
+  }
+
+  const isFreeSpin = s.freeSpinsRemaining > 0;
+  const effectiveWallet: WalletType = isFreeSpin ? s.freeSpinWalletType : walletType;
+  const cleanRequestedBet = roundCrypto('USDT', Number(rawBetAmount) || 0);
+  const effectiveBet = isFreeSpin ? s.freeSpinBetAmount : cleanRequestedBet;
+
+  if (!isFreeSpin) {
+    const err = validateBetParams(user, currency, effectiveBet, effectiveWallet, 'sands_of_amun');
+    if (err) throw new Error(err);
+    s.bet = effectiveBet;
+    s.freeSpinBetAmount = effectiveBet;
+    s.freeSpinWalletType = effectiveWallet;
+
+    addWalletBalance(user, effectiveWallet, -effectiveBet);
+    await recordGameTx(
+      user,
+      'bet',
+      currency,
+      -effectiveBet,
+      `Sands of Amun spin ($${effectiveBet.toFixed(2)} · ${walletLabel(effectiveWallet)})`,
+      effectiveWallet
+    );
+
+    s.totalWagered = roundCrypto('USDT', s.totalWagered + effectiveBet);
+    sandsJackpotMultipliers.MINI = Math.min(
+      JACKPOT_CAP_MULTIPLIERS.MINI,
+      Number((sandsJackpotMultipliers.MINI + 0.02).toFixed(4))
+    );
+    sandsJackpotMultipliers.MINOR = Math.min(
+      JACKPOT_CAP_MULTIPLIERS.MINOR,
+      Number((sandsJackpotMultipliers.MINOR + 0.03).toFixed(4))
+    );
+    sandsJackpotMultipliers.MAJOR = Math.min(
+      JACKPOT_CAP_MULTIPLIERS.MAJOR,
+      Number((sandsJackpotMultipliers.MAJOR + 0.045).toFixed(4))
+    );
+    sandsJackpotMultipliers.GRAND = Math.min(
+      JACKPOT_CAP_MULTIPLIERS.GRAND,
+      Number((sandsJackpotMultipliers.GRAND + 0.065).toFixed(4))
+    );
+  } else {
+    s.freeSpinsRemaining = Math.max(0, s.freeSpinsRemaining - 1);
+  }
+
+  const houseEdge = getGameHouseEdgePercent('sands_of_amun');
+  const slotScale = ((100 - houseEdge) / 100) / 0.99;
+  const activeFreeSpinMult = isFreeSpin ? s.freeSpinMultiplier : 1;
+
+  const nonce = user.fairness.nonce++;
+  const { serverSeed, serverSeedHash, clientSeed } = user.fairness;
+
+  const rawGrid = generateSandsOfAmunRawGrid(serverSeed, clientSeed, nonce, isFreeSpin);
+  const grid = cloneSandsGrid(rawGrid);
+  const expandedColumns: { col: number; symbol: 'WILD' | 'JACKPOT' }[] = [];
+
+  const anubisCols: number[] = [];
+  for (let col = 0; col < 3; col++) {
+    if (rawGrid[col].includes('JACKPOT')) {
+      anubisCols.push(col);
+    }
+  }
+
+  let expandingJackpotTier: JackpotTier | null = null;
+  let expandingJackpotPayout = 0;
+  let triggeredWheelOfRa = false;
+
+  const shouldExpandAnubis =
+    anubisCols.length === 3 ||
+    (anubisCols.length === 2 && fairFloat(serverSeed, clientSeed, nonce, 9) < 0.72);
+
+  if (shouldExpandAnubis && anubisCols.length >= 2) {
+    anubisCols.forEach((col) => {
+      grid[col] = ['JACKPOT', 'JACKPOT', 'JACKPOT'];
+      expandedColumns.push({ col, symbol: 'JACKPOT' });
+    });
+    if (anubisCols.length === 3) {
+      triggeredWheelOfRa = true;
+    } else {
+      expandingJackpotTier =
+        fairFloat(serverSeed, clientSeed, nonce, 10) < 0.28 ? 'MINOR' : 'MINI';
+      const tierMult = sandsJackpotMultipliers[expandingJackpotTier];
+      expandingJackpotPayout = capGamePayout(
+        currency,
+        effectiveBet * tierMult * slotScale
+      );
+      sandsJackpotMultipliers[expandingJackpotTier] = JACKPOT_BASE_MULTIPLIERS[expandingJackpotTier];
+    }
+  } else if (isFreeSpin) {
+    for (let col = 0; col < 3; col++) {
+      if (rawGrid[col].includes('WILD')) {
+        grid[col] = ['WILD', 'WILD', 'WILD'];
+        expandedColumns.push({ col, symbol: 'WILD' });
+      }
+    }
+  }
+
+  // Evaluate 5 paylines on effective post-expansion grid
+  const lineBet = effectiveBet / PAYLINES.length;
+  const lineWins: PaylineWin[] = [];
+  for (const line of PAYLINES) {
+    const syms = line.coords.map((c) => grid[c.col][c.row]);
+    if (syms.includes('SCATTER')) continue;
+    const nonWilds = syms.filter((sym) => sym !== 'WILD');
+    let winningSym: SymbolId | null = null;
+    let hasWild = false;
+    if (nonWilds.length === 0) {
+      winningSym = 'WILD';
+      hasWild = true;
+    } else if (nonWilds.every((sym) => sym === nonWilds[0])) {
+      winningSym = nonWilds[0];
+      hasWild = syms.includes('WILD');
+    }
+    if (winningSym) {
+      const basePayout = SANDS_SYMBOLS[winningSym].payout3 * lineBet;
+      const wildMult = hasWild && winningSym !== 'WILD' ? 2 : 1;
+      const multiplierApplied = wildMult * activeFreeSpinMult;
+      const payout = roundCrypto(currency, basePayout * multiplierApplied * slotScale);
+      lineWins.push({
+        lineId: line.id,
+        lineName: line.name,
+        symbol: winningSym,
+        coords: line.coords,
+        payout,
+        hasWild,
+        multiplierApplied,
+      });
+    }
+  }
+
+  // Evaluate Scarab Scatters anywhere on rawGrid
+  const scatterPositions: GridCoord[] = [];
+  let jackpotSymbolCount = 0;
+  for (let col = 0; col < 3; col++) {
+    for (let row = 0; row < 3; row++) {
+      if (rawGrid[col][row] === 'SCATTER') {
+        scatterPositions.push({ col, row });
+      }
+      if (rawGrid[col][row] === 'JACKPOT') {
+        jackpotSymbolCount++;
+      }
+    }
+  }
+
+  const scatterCount = scatterPositions.length;
+  let scatterPayout = 0;
+  let triggeredFreeSpins = 0;
+  let triggeredCanopicBonus = false;
+  if (scatterCount >= 3) {
+    scatterPayout = roundCrypto(
+      currency,
+      effectiveBet * SANDS_SYMBOLS.SCATTER.payout3 * activeFreeSpinMult * slotScale
+    );
+    triggeredFreeSpins = isFreeSpin ? 5 : 8;
+  } else if (scatterCount === 2) {
+    scatterPayout = roundCrypto(currency, effectiveBet * 1.5 * activeFreeSpinMult * slotScale);
+  }
+
+  if (scatterCount > 0 && !triggeredWheelOfRa && triggeredFreeSpins === 0) {
+    s.scarabMeter = Math.min(6, s.scarabMeter + scatterCount);
+    if (s.scarabMeter >= 6) {
+      triggeredCanopicBonus = true;
+    }
+  }
+
+  const lineWinTotal = lineWins.reduce((sum, w) => sum + w.payout, 0);
+  const totalWin = capGamePayout(
+    currency,
+    lineWinTotal + scatterPayout + expandingJackpotPayout
+  );
+
+  if (totalWin > 0) {
+    addWalletBalance(user, effectiveWallet, totalWin);
+    await recordGameTx(
+      user,
+      'payout',
+      currency,
+      totalWin,
+      `Sands of Amun win ($${totalWin.toFixed(2)} · ${walletLabel(effectiveWallet)})`,
+      effectiveWallet
+    );
+    s.totalWon = roundCrypto('USDT', s.totalWon + totalWin);
+    if (totalWin > s.biggestWin) s.biggestWin = totalWin;
+    if (isFreeSpin) {
+      s.freeSpinsWinTotal = roundCrypto('USDT', s.freeSpinsWinTotal + totalWin);
+    }
+  }
+
+  if (isFreeSpin) {
+    if (totalWin > 0) {
+      s.freeSpinMultiplier = Math.min(5, s.freeSpinMultiplier + 1);
+    }
+    if (s.freeSpinsRemaining === 0 && triggeredFreeSpins === 0) {
+      s.freeSpinMultiplier = 1;
+    }
+  }
+
+  if (triggeredFreeSpins > 0) {
+    if (s.freeSpinsRemaining === 0) {
+      s.freeSpinsTotal = triggeredFreeSpins;
+      s.freeSpinsWinTotal = totalWin;
+      s.freeSpinMultiplier = 2;
+      s.freeSpinBetAmount = effectiveBet;
+      s.freeSpinWalletType = effectiveWallet;
+    } else {
+      s.freeSpinsTotal += triggeredFreeSpins;
+    }
+    s.freeSpinsRemaining += triggeredFreeSpins;
+  }
+
+  s.grid = grid;
+  s.expandedColumns = expandedColumns;
+  s.totalSpins += 1;
+
+  if (triggeredWheelOfRa) {
+    s.wheelOfRa = {
+      active: true,
+      spun: false,
+      completed: false,
+      segments: WHEEL_OF_RA_SEGMENTS,
+      winningSegmentIndex: null,
+      awardedAmount: 0,
+      awardedTier: null,
+      baseBet: effectiveBet,
+      walletType: effectiveWallet,
+      serverSeedHash,
+      clientSeed,
+      nonce,
+    };
+  }
+
+  if (triggeredCanopicBonus) {
+    const c4 = roundCrypto('USDT', effectiveBet * 4 * slotScale);
+    const c6 = roundCrypto('USDT', effectiveBet * 6 * slotScale);
+    const c10 = roundCrypto('USDT', effectiveBet * 10 * slotScale);
+    const c15 = roundCrypto('USDT', effectiveBet * 15 * slotScale);
+    const template: Omit<CanopicJarItem, 'index' | 'opened'>[] = [
+      { rewardType: 'COINS', value: c4, label: formatUsdtJarLabel(c4) },
+      { rewardType: 'COINS', value: c6, label: formatUsdtJarLabel(c6) },
+      { rewardType: 'COINS', value: c10, label: formatUsdtJarLabel(c10) },
+      { rewardType: 'COINS', value: c15, label: formatUsdtJarLabel(c15) },
+      { rewardType: 'MULTIPLIER', value: 1, label: '+1× Multiplier' },
+      { rewardType: 'MULTIPLIER', value: 2, label: '+2× Multiplier' },
+      { rewardType: 'FREE_SPINS', value: 4, label: '+4 Free Spins' },
+      { rewardType: 'SCARAB_KEY', value: 2, label: 'Scarab Key (2× Haul)' },
+      { rewardType: 'MUMMY_SEAL', value: 0, label: 'Tomb Seal' },
+    ];
+    const shuffled = fairShuffle(template, serverSeed, clientSeed, nonce, 'canopic');
+    s.canopicBonus = {
+      active: true,
+      completed: false,
+      jars: shuffled.map((item, index) => ({
+        ...item,
+        index,
+        opened: false,
+      })),
+      collectedCoins: roundCrypto('USDT', effectiveBet * 3 * slotScale),
+      multiplier: 1,
+      extraFreeSpins: 0,
+      hasScarabKey: false,
+      picksRemaining: 4,
+      totalAwarded: 0,
+      baseBet: effectiveBet,
+      walletType: effectiveWallet,
+      serverSeedHash,
+      clientSeed,
+      nonce,
+    };
+    s.scarabMeter = 0;
+  }
+
+  const spinMultiplier = effectiveBet > 0 ? Number((totalWin / effectiveBet).toFixed(4)) : 0;
+  const result: SpinResult = {
+    spinId: `spin_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
+    timestamp: Date.now(),
+    rawGrid,
+    grid,
+    expandedColumns,
+    bet: effectiveBet,
+    isFreeSpin,
+    freeSpinMultiplier: activeFreeSpinMult,
+    lineWins,
+    scatterCount,
+    scatterPositions,
+    scatterPayout,
+    jackpotSymbolCount,
+    expandingJackpotTier,
+    expandingJackpotPayout,
+    totalWin,
+    triggeredFreeSpins,
+    triggeredCanopicBonus,
+    triggeredWheelOfRa,
+    newBalance: getWalletBalance(user, effectiveWallet),
+  };
+  s.lastSpin = result;
+
+  const summaryParts: string[] = [];
+  if (expandingJackpotTier) {
+    summaryParts.push(`${expandingJackpotTier} Expanding Jackpot`);
+  } else if (triggeredWheelOfRa) {
+    summaryParts.push('3 Anubis -> Wheel of Ra');
+  } else if (triggeredFreeSpins > 0) {
+    summaryParts.push(`${triggeredFreeSpins} Free Spins`);
+  } else if (lineWins.length > 0) {
+    summaryParts.push(`${lineWins.length} payline${lineWins.length > 1 ? 's' : ''}`);
+  } else if (scatterCount >= 2) {
+    summaryParts.push(`${scatterCount} Scarabs`);
+  } else {
+    summaryParts.push('No payline match');
+  }
+
+  const bet = finalizeBetRecord({
+    user,
+    game: 'sands_of_amun',
+    currency,
+    walletType: effectiveWallet,
+    betAmount: isFreeSpin ? 0 : effectiveBet,
+    multiplier: spinMultiplier,
+    effectiveOdd: isFreeSpin ? 0 : totalWin > 0 ? spinMultiplier : 1.4,
+    payoutAmount: totalWin,
+    won: totalWin > 0,
+    qualifiesForWager: !isFreeSpin,
+    summary: isFreeSpin
+      ? `Free Spin (${activeFreeSpinMult}x): ${summaryParts[0]}`
+      : summaryParts[0],
+    serverSeedHash,
+    clientSeed,
+    nonce,
+    gameData: {
+      isFreeSpin,
+      baseBet: effectiveBet,
+      freeSpinMultiplier: activeFreeSpinMult,
+      lineWinCount: lineWins.length,
+      scatterCount,
+      expandingJackpotTier,
+      triggeredWheelOfRa,
+      triggeredCanopicBonus,
+      houseEdge,
+    },
+  });
+
+  await saveAndSyncPlayer(user, bet);
+  return {
+    result,
+    state: getSandsOfAmunState(user, effectiveWallet),
+    bet,
+  };
+}
+
+export async function pickSandsOfAmunCanopicJar(user: UserRecord, jarIndex: number) {
+  if (user.suspended) throw new Error('Account is suspended.');
+  const s = getOrCreateSandsSession(user.id);
+  const bonus = s.canopicBonus;
+  if (!bonus || !bonus.active) throw new Error('No active Chamber of Canopic Jars bonus.');
+  if (bonus.completed) throw new Error('Canopic Bonus is already complete — claim your treasure.');
+  if (!Number.isInteger(jarIndex) || jarIndex < 0 || jarIndex >= bonus.jars.length) {
+    throw new Error('Invalid jar selection.');
+  }
+  const jar = bonus.jars[jarIndex];
+  if (!jar || jar.opened) throw new Error('This jar has already been opened.');
+
+  jar.opened = true;
+  bonus.picksRemaining = Math.max(0, bonus.picksRemaining - 1);
+
+  let hitTrap = false;
+  switch (jar.rewardType) {
+    case 'COINS':
+      bonus.collectedCoins = roundCrypto('USDT', bonus.collectedCoins + jar.value);
+      break;
+    case 'MULTIPLIER':
+      bonus.multiplier += jar.value;
+      break;
+    case 'FREE_SPINS':
+      bonus.extraFreeSpins += jar.value;
+      break;
+    case 'SCARAB_KEY':
+      bonus.hasScarabKey = true;
+      break;
+    case 'MUMMY_SEAL':
+      hitTrap = true;
+      break;
+  }
+
+  let bet: BetRecord | undefined;
+  if (hitTrap || bonus.picksRemaining === 0) {
+    bonus.completed = true;
+    const keyMult = bonus.hasScarabKey ? 2 : 1;
+    bonus.totalAwarded = capGamePayout(
+      'USDT',
+      bonus.collectedCoins * bonus.multiplier * keyMult
+    );
+    if (bonus.totalAwarded > 0) {
+      addWalletBalance(user, bonus.walletType, bonus.totalAwarded);
+      await recordGameTx(
+        user,
+        'payout',
+        'USDT',
+        bonus.totalAwarded,
+        `Sands of Amun Canopic Bonus ($${bonus.totalAwarded.toFixed(2)} · ${walletLabel(bonus.walletType)})`,
+        bonus.walletType
+      );
+      s.totalWon = roundCrypto('USDT', s.totalWon + bonus.totalAwarded);
+      if (bonus.totalAwarded > s.biggestWin) s.biggestWin = bonus.totalAwarded;
+    }
+    if (bonus.extraFreeSpins > 0) {
+      if (s.freeSpinsRemaining === 0) {
+        s.freeSpinsTotal = bonus.extraFreeSpins;
+        s.freeSpinMultiplier = 2;
+        s.freeSpinBetAmount = bonus.baseBet;
+        s.freeSpinWalletType = bonus.walletType;
+      } else {
+        s.freeSpinsTotal += bonus.extraFreeSpins;
+      }
+      s.freeSpinsRemaining += bonus.extraFreeSpins;
+    }
+    bet = finalizeBetRecord({
+      user,
+      game: 'sands_of_amun',
+      currency: 'USDT',
+      walletType: bonus.walletType,
+      betAmount: 0,
+      multiplier:
+        bonus.baseBet > 0 ? Number((bonus.totalAwarded / bonus.baseBet).toFixed(4)) : 0,
+      effectiveOdd: 0,
+      payoutAmount: bonus.totalAwarded,
+      won: bonus.totalAwarded > 0,
+      qualifiesForWager: false,
+      summary: `Canopic Bonus (${bonus.multiplier * keyMult}x${bonus.extraFreeSpins > 0 ? ` + ${bonus.extraFreeSpins} FS` : ''})`,
+      serverSeedHash: bonus.serverSeedHash,
+      clientSeed: bonus.clientSeed,
+      nonce: bonus.nonce,
+      gameData: {
+        bonusType: 'CANOPIC_BONUS',
+        collectedCoins: bonus.collectedCoins,
+        multiplier: bonus.multiplier,
+        hasScarabKey: bonus.hasScarabKey,
+        extraFreeSpins: bonus.extraFreeSpins,
+        houseEdge: getGameHouseEdgePercent('sands_of_amun'),
+      },
+    });
+    await saveAndSyncPlayer(user, bet);
+  }
+
+  return {
+    canopicBonus: sanitizeCanopicForClient(bonus)!,
+    state: getSandsOfAmunState(user, bonus.walletType),
+    bet,
+  };
+}
+
+export async function collectSandsOfAmunCanopic(user: UserRecord) {
+  if (user.suspended) throw new Error('Account is suspended.');
+  const s = getOrCreateSandsSession(user.id);
+  const bonus = s.canopicBonus;
+  if (!bonus) {
+    return { state: getSandsOfAmunState(user, 'main') };
+  }
+  if (!bonus.completed) {
+    throw new Error('Finish opening your Canopic Jars before claiming treasure.');
+  }
+  const walletType = bonus.walletType;
+  s.canopicBonus = null;
+  await saveAndSyncPlayer(user);
+  return { state: getSandsOfAmunState(user, walletType) };
+}
+
+export async function spinSandsOfAmunWheel(user: UserRecord) {
+  if (user.suspended) throw new Error('Account is suspended.');
+  const s = getOrCreateSandsSession(user.id);
+  const wheel = s.wheelOfRa;
+  if (!wheel || !wheel.active) throw new Error('No active Wheel of Ra bonus.');
+  if (wheel.spun) {
+    return {
+      wheelOfRa: sanitizeWheelForClient(wheel)!,
+      state: getSandsOfAmunState(user, wheel.walletType),
+    };
+  }
+
+  const houseEdge = getGameHouseEdgePercent('sands_of_amun');
+  const slotScale = ((100 - houseEdge) / 100) / 0.99;
+
+  const nonce = user.fairness.nonce++;
+  const { serverSeed, serverSeedHash, clientSeed } = user.fairness;
+  const totalWeight = WHEEL_SEGMENT_WEIGHTS.reduce((a, b) => a + b, 0);
+  let r = fairFloat(serverSeed, clientSeed, nonce, 0) * totalWeight;
+  let selectedIndex = 0;
+  for (let i = 0; i < WHEEL_SEGMENT_WEIGHTS.length; i++) {
+    r -= WHEEL_SEGMENT_WEIGHTS[i];
+    if (r <= 0) {
+      selectedIndex = i;
+      break;
+    }
+  }
+
+  const segment = wheel.segments[selectedIndex];
+  let awarded = 0;
+  let tier: JackpotTier | null = null;
+  if (segment.type === 'JACKPOT' && segment.tier) {
+    tier = segment.tier;
+    const mult = sandsJackpotMultipliers[tier];
+    awarded = capGamePayout('USDT', wheel.baseBet * mult * slotScale);
+    sandsJackpotMultipliers[tier] = JACKPOT_BASE_MULTIPLIERS[tier];
+  } else if (segment.multiplier) {
+    awarded = capGamePayout('USDT', wheel.baseBet * segment.multiplier * slotScale);
+  }
+
+  wheel.spun = true;
+  wheel.winningSegmentIndex = selectedIndex;
+  wheel.awardedAmount = awarded;
+  wheel.awardedTier = tier;
+  wheel.serverSeedHash = serverSeedHash;
+  wheel.clientSeed = clientSeed;
+  wheel.nonce = nonce;
+
+  await saveAndSyncPlayer(user);
+  return {
+    wheelOfRa: sanitizeWheelForClient(wheel)!,
+    state: getSandsOfAmunState(user, wheel.walletType),
+  };
+}
+
+export async function collectSandsOfAmunWheel(user: UserRecord) {
+  if (user.suspended) throw new Error('Account is suspended.');
+  const s = getOrCreateSandsSession(user.id);
+  const wheel = s.wheelOfRa;
+  if (!wheel) {
+    return { state: getSandsOfAmunState(user, 'main') };
+  }
+  if (!wheel.spun) {
+    throw new Error('Spin the Wheel of Ra before collecting.');
+  }
+
+  const walletType = wheel.walletType;
+  let bet: BetRecord | undefined;
+  if (!wheel.completed) {
+    wheel.completed = true;
+    if (wheel.awardedAmount > 0) {
+      addWalletBalance(user, walletType, wheel.awardedAmount);
+      await recordGameTx(
+        user,
+        'payout',
+        'USDT',
+        wheel.awardedAmount,
+        `Sands of Amun Wheel of Ra (${wheel.awardedTier ? `${wheel.awardedTier} Jackpot` : 'Solar Multiplier'} · ${walletLabel(walletType)})`,
+        walletType
+      );
+      s.totalWon = roundCrypto('USDT', s.totalWon + wheel.awardedAmount);
+      if (wheel.awardedAmount > s.biggestWin) s.biggestWin = wheel.awardedAmount;
+    }
+
+    bet = finalizeBetRecord({
+      user,
+      game: 'sands_of_amun',
+      currency: 'USDT',
+      walletType,
+      betAmount: 0,
+      multiplier:
+        wheel.baseBet > 0 ? Number((wheel.awardedAmount / wheel.baseBet).toFixed(4)) : 0,
+      effectiveOdd: 0,
+      payoutAmount: wheel.awardedAmount,
+      won: wheel.awardedAmount > 0,
+      qualifiesForWager: false,
+      summary: wheel.awardedTier
+        ? `Wheel of Ra: ${wheel.awardedTier} Jackpot!`
+        : `Wheel of Ra: ${wheel.segments[wheel.winningSegmentIndex ?? 0]?.label || 'Solar Prize'}`,
+      serverSeedHash: wheel.serverSeedHash,
+      clientSeed: wheel.clientSeed,
+      nonce: wheel.nonce,
+      gameData: {
+        bonusType: 'WHEEL_OF_RA',
+        winningSegmentIndex: wheel.winningSegmentIndex,
+        awardedTier: wheel.awardedTier,
+        houseEdge: getGameHouseEdgePercent('sands_of_amun'),
+      },
+    });
+  }
+
+  s.wheelOfRa = null;
+  await saveAndSyncPlayer(user, bet);
+  return {
+    state: getSandsOfAmunState(user, walletType),
+    bet,
+  };
+}
+
+// =======================
 // PROVABLY FAIR SEED ROTATION
 // =======================
 export async function rotateServerSeed(user: UserRecord) {
   if (user.suspended) throw new Error('Account is suspended.');
-  if (user.activeMines || user.activeTower || user.activeBlackjack) {
+  if (user.activeMines || user.activeTower || user.activeBlackjack || hasActiveSandsOfAmunBonus(user.id)) {
     throw new Error('Complete your active game before rotating your server seed.');
   }
   const oldSeed = user.fairness.serverSeed;

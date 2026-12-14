@@ -1,3 +1,5 @@
+import { pickWeightedSandsSymbol, SYMBOLS as SANDS_SYMBOLS } from '../components/games/sandsOfAmun/constants';
+import type { SymbolId } from '../components/games/sandsOfAmun/types';
 import type { GameType } from '../types';
 
 function bufToHex(buffer: ArrayBuffer): string {
@@ -156,6 +158,30 @@ export async function verifyBetInBrowser(params: {
     );
     const drawn = shuffled.slice(0, 10).sort((a, b) => a - b);
     computedOutcome = `Drawn 10 numbers: [${drawn.join(', ')}]`;
+  } else if (params.game === 'sands_of_amun') {
+    const gridRows: string[] = ['', '', ''];
+    const cols: SymbolId[][] = [];
+    for (let col = 0; col < 3; col++) {
+      const column: SymbolId[] = [];
+      let hasScatterInCol = false;
+      for (let row = 0; row < 3; row++) {
+        const step = col * 3 + row;
+        const bytes = await hmacSha256Bytes(
+          params.serverSeed,
+          `${params.clientSeed}:${params.nonce}:${step}`
+        );
+        const floatVal = readUInt32BE(bytes, 0) / 0x100000000;
+        let sym = pickWeightedSandsSymbol(floatVal, false);
+        if (sym === 'SCATTER' && hasScatterInCol) sym = 'EYE';
+        if (sym === 'SCATTER') hasScatterInCol = true;
+        column.push(sym);
+      }
+      cols.push(column);
+    }
+    for (let row = 0; row < 3; row++) {
+      gridRows[row] = [0, 1, 2].map((c) => SANDS_SYMBOLS[cols[c][row]].name).join(' | ');
+    }
+    computedOutcome = `3×3 Grid (Normal spin): R1 [${gridRows[0]}] · R2 [${gridRows[1]}] · R3 [${gridRows[2]}]`;
   }
 
   return {

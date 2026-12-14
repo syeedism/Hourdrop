@@ -1,12 +1,12 @@
 {
-  "projectId": "banded-firmament-43kqt",
-  "appId": "1:917603504322:web:98325905eef2bdbcac6b5b",
-  "apiKey": "AIzaSyDInFbYMxh_c8luwnDahCKw291StT_y_MA",
-  "authDomain": "banded-firmament-43kqt.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-30bdfaab-7ee2-4e3a-85ca-5e4bba9ee9b1",
-  "storageBucket": "banded-firmament-43kqt.firebasestorage.app",
-  "messagingSenderId": "917603504322",
+  "projectId": "gen-lang-client-0241398477",
+  "appId": "1:577926008624:web:4538c8b550ac785dce42f5",
+  "apiKey": "AIzaSyBKjP65q0nEiXDiAo7c7ifhLzIUWM4dDIU",
+  "authDomain": "gen-lang-client-0241398477.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-hourdrop-1e10fa9b-3a68-4512-a4f1-473412f397a9",
+  "storageBucket": "gen-lang-client-0241398477.firebasestorage.app",
+  "messagingSenderId": "577926008624",
   "measurementId": "",
-  "oAuthClientId": "917603504322-bed5l67ohe50id78pkbi6ne5mgplamsm.apps.googleusercontent.com",
+  "oAuthClientId": "577926008624-r5dh5i2bckui1thqsjfns1lm9ni9hqfg.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
 }

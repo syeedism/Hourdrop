@@ -61,6 +61,8 @@ import {
   upsertUserDb,
   upsertWagerRaceDb,
 } from '../src/db/repository.ts';
+import { isPostgresConfigured, isServerlessRuntime } from '../src/db/index.ts';
+import { flushTrackedDbWrites } from '../src/db/writeTracker.ts';
 import {
   approveDepositTransaction,
   registerDepositExpectation,
@@ -72,6 +74,11 @@ import {
   actionBlackjack,
   cashoutMines,
   cashoutTower,
+  collectSandsOfAmunCanopic,
+  collectSandsOfAmunWheel,
+  getSandsOfAmunState,
+  hasActiveSandsOfAmunBonus,
+  pickSandsOfAmunCanopicJar,
   pickTowerColumn,
   playBaccarat,
   playColorGame,
@@ -82,6 +89,8 @@ import {
   playSlide,
   revealMinesTile,
   rotateServerSeed,
+  spinSandsOfAmun,
+  spinSandsOfAmunWheel,
   startBlackjack,
   startMines,
   startTower,
@@ -386,7 +395,7 @@ function computeAgeYears(dobStr: string): number | null {
   return age;
 }
 
-const RESERVED_USERNAMES = new Set(['admin', 'rainbot', 'system', 'valence']);
+const RESERVED_USERNAMES = new Set(['admin', 'rainbot', 'system', 'valence', 'hourdrop']);
 const SAFE_AVATAR_DATA_URL_RE = /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/;
 const MAX_AVATAR_DATA_URL_LENGTH = 180_000;
 
@@ -537,12 +546,79 @@ export function createApiRouter() {
       recentBets: store.bets.slice(0, 40),
       onlineCount: getOnlineUserCount(),
       serverBootId: SERVER_BOOT_ID,
+      wsSupported: !isServerlessRuntime(),
+      serverRuntime: isServerlessRuntime() ? 'serverless' : 'node',
+      persistenceMode: isPostgresConfigured() ? 'postgres' : 'local',
       serverStats: {
         userCount: Object.keys(store.users).length,
         bannerCount: store.promoBanners.length,
         botCount: Object.keys(store.bots || {}).length,
       },
     });
+  });
+
+  router.get('/health', async (_req: Request, res: Response) => {
+    let dbReady = true;
+    try {
+      await ensureDbLoaded();
+    } catch {
+      dbReady = false;
+    }
+    res.json({
+      ok: dbReady,
+      runtime: isServerlessRuntime() ? 'serverless' : 'node',
+      dbMode: isPostgresConfigured() ? 'postgres' : 'local',
+      wsSupported: !isServerlessRuntime(),
+      timestamp: Date.now(),
+    });
+  });
+
+  function isValidCronRequest(req: Request): boolean {
+    const expected = (process.env['CRON_SECRET'] || '').trim();
+    if (!expected) return true;
+    const authHeader = String(req.headers.authorization || '').trim();
+    const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const altHeader = String(req.headers['x-cron-secret'] || '').trim();
+    const candidate = bearer || altHeader;
+    if (!candidate) return false;
+    const expectedBuf = Buffer.from(expected, 'utf8');
+    const candidateBuf = Buffer.from(candidate, 'utf8');
+    if (expectedBuf.length !== candidateBuf.length) return false;
+    return crypto.timingSafeEqual(expectedBuf, candidateBuf);
+  }
+
+  router.all('/cron', async (req: Request, res: Response) => {
+    if (req.method !== 'GET' && req.method !== 'POST') {
+      res.status(405).json({ error: 'Method not allowed.' });
+      return;
+    }
+    if (!isValidCronRequest(req)) {
+      res.status(401).json({ error: 'Unauthorized cron request.' });
+      return;
+    }
+    try {
+      await ensureDbLoaded(true);
+      reconcileSchedulersNow();
+      const depositScan = await scanAllPendingDepositsOnchain().catch(() => ({
+        checkedPending: 0,
+        autoApproved: 0,
+        approvedTxIds: [],
+      }));
+      await persistPlatformStateNow();
+      await flushTrackedDbWrites(3500);
+      res.json({
+        ok: true,
+        reconciledAt: Date.now(),
+        runtime: isServerlessRuntime() ? 'serverless' : 'node',
+        dbMode: isPostgresConfigured() ? 'postgres' : 'local',
+        depositScan,
+      });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Cron reconciliation failed.',
+      });
+    }
   });
 
   // =======================
@@ -1186,7 +1262,7 @@ export function createApiRouter() {
 
   router.post('/wallet/swap', requireAuth, (_req: AuthedRequest, res: Response) => {
     res.status(400).json({
-      error: 'Asset swap removed. Valence operates exclusively on USDT (ERC20 / BEP20).',
+      error: 'Asset swap removed. HourDrop operates exclusively on USDT (ERC20 / BEP20).',
     });
   });
 
@@ -1199,7 +1275,8 @@ export function createApiRouter() {
     if (
       user.activeMines?.walletType === 'rain' ||
       user.activeTower?.walletType === 'rain' ||
-      user.activeBlackjack?.walletType === 'rain'
+      user.activeBlackjack?.walletType === 'rain' ||
+      hasActiveSandsOfAmunBonus(user.id, 'rain')
     ) {
       res.status(400).json({ error: 'Finish your active Rain Wallet game round first.' });
       return;
@@ -1271,7 +1348,8 @@ export function createApiRouter() {
     if (
       user.activeMines?.walletType === 'bonus' ||
       user.activeTower?.walletType === 'bonus' ||
-      user.activeBlackjack?.walletType === 'bonus'
+      user.activeBlackjack?.walletType === 'bonus' ||
+      hasActiveSandsOfAmunBonus(user.id, 'bonus')
     ) {
       res.status(400).json({ error: 'Finish your active Bonus Wallet game round first.' });
       return;
@@ -1534,7 +1612,7 @@ export function createApiRouter() {
         dateOfBirth,
         documentType,
         submittedAt: Date.now(),
-        rejectionReason: 'Duplicate identity document detected across another Valence account.',
+        rejectionReason: 'Duplicate identity document detected across another HourDrop account.',
       };
       saveNow();
       await upsertUserDb(user);
@@ -1575,7 +1653,7 @@ export function createApiRouter() {
       saveNow();
       await upsertUserDb(user);
 
-      const otpauthUri = `otpauth://totp/Valence:${encodeURIComponent(user.email)}?secret=${secret}&issuer=Valence&algorithm=SHA1&digits=6&period=30`;
+      const otpauthUri = `otpauth://totp/HourDrop:${encodeURIComponent(user.email)}?secret=${secret}&issuer=HourDrop&algorithm=SHA1&digits=6&period=30`;
       const qrCodeDataUrl = await QRCode.toDataURL(otpauthUri, {
         width: 200,
         margin: 1,
@@ -1771,7 +1849,12 @@ export function createApiRouter() {
   // =======================
   router.post('/fairness/client-seed', requireAuth, async (req: AuthedRequest, res: Response) => {
     const user = req.authUser!;
-    if (user.activeMines || user.activeTower || user.activeBlackjack) {
+    if (
+      user.activeMines ||
+      user.activeTower ||
+      user.activeBlackjack ||
+      hasActiveSandsOfAmunBonus(user.id)
+    ) {
       res.status(400).json({ error: 'Finish your active game round before changing client seed.' });
       return;
     }
@@ -2111,6 +2194,121 @@ export function createApiRouter() {
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : 'Failed to play Color Game.',
+      });
+    }
+  });
+
+  // =======================
+  // SANDS OF AMUN 3x3 SLOT
+  // =======================
+  router.get('/games/sands-of-amun/state', async (req: AuthedRequest, res: Response) => {
+    try {
+      const token = extractSessionToken(req);
+      const resolved = await resolveUserFromToken(token);
+      const walletType = normalizeWalletType(
+        typeof req.query.walletType === 'string' ? req.query.walletType : undefined
+      );
+      const betParam = typeof req.query.bet === 'string' ? Number(req.query.bet) : undefined;
+      const state = getSandsOfAmunState(resolved?.user, walletType, betParam);
+      res.json({
+        state,
+        user: resolved?.user ? sanitizeUserForClient(resolved.user) : null,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to load Sands of Amun state.',
+      });
+    }
+  });
+
+  router.post('/games/sands-of-amun/spin', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const user = req.authUser!;
+      const { betAmount, walletType } = req.body as {
+        betAmount?: number;
+        walletType?: WalletType;
+      };
+      const outcome = await spinSandsOfAmun(
+        user,
+        'USDT',
+        Number(betAmount),
+        normalizeWalletType(walletType)
+      );
+      broadcastBet(outcome.bet);
+      res.json({
+        ...outcome,
+        user: sanitizeUserForClient(user),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to spin Sands of Amun.',
+      });
+    }
+  });
+
+  router.post('/games/sands-of-amun/canopic-pick', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const user = req.authUser!;
+      const { jarIndex } = req.body as { jarIndex?: number };
+      const outcome = await pickSandsOfAmunCanopicJar(user, Number(jarIndex));
+      if (outcome.bet) {
+        broadcastBet(outcome.bet);
+      }
+      res.json({
+        ...outcome,
+        user: sanitizeUserForClient(user),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to open Canopic jar.',
+      });
+    }
+  });
+
+  router.post('/games/sands-of-amun/canopic-collect', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const user = req.authUser!;
+      const outcome = await collectSandsOfAmunCanopic(user);
+      res.json({
+        ...outcome,
+        user: sanitizeUserForClient(user),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to collect Canopic treasure.',
+      });
+    }
+  });
+
+  router.post('/games/sands-of-amun/wheel-spin', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const user = req.authUser!;
+      const outcome = await spinSandsOfAmunWheel(user);
+      res.json({
+        ...outcome,
+        user: sanitizeUserForClient(user),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to spin Wheel of Ra.',
+      });
+    }
+  });
+
+  router.post('/games/sands-of-amun/wheel-collect', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const user = req.authUser!;
+      const outcome = await collectSandsOfAmunWheel(user);
+      if (outcome.bet) {
+        broadcastBet(outcome.bet);
+      }
+      res.json({
+        ...outcome,
+        user: sanitizeUserForClient(user),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to collect Wheel of Ra prize.',
       });
     }
   });
@@ -3552,7 +3750,7 @@ export function createApiRouter() {
     const settings = getSiteSettings();
     if (banner.enabled) {
       if (notifyUsersByEmail === true) {
-        const siteName = (settings.siteName || 'Valence').trim() || 'Valence';
+        const siteName = (settings.siteName || 'HourDrop').trim() || 'HourDrop';
         void sendPromotionEmailBroadcast({
           badge: banner.badge || 'PROMOTION',
           subject: `${siteName} Promo: ${banner.title}`,
@@ -3939,7 +4137,7 @@ export function createApiRouter() {
     }
 
     const race = startWagerRace({
-      title: (title || '').trim() || 'Valence Wager Race',
+      title: (title || '').trim() || 'HourDrop Wager Race',
       prizePoolUsdt: parsedPool,
       prizeSplits: Array.isArray(prizeSplits) && prizeSplits.length > 0 ? prizeSplits : [50, 30, 20],
       minOdd: parsedMinOdd,
@@ -3958,7 +4156,7 @@ export function createApiRouter() {
     await upsertWagerRaceDb(race);
 
     if (notifyUsersByEmail === true) {
-      const siteName = (getSiteSettings().siteName || 'Valence').trim() || 'Valence';
+      const siteName = (getSiteSettings().siteName || 'HourDrop').trim() || 'HourDrop';
       void sendPromotionEmailBroadcast({
         badge: 'WAGER RACE LIVE',
         subject: `${siteName}: ${race.title} ($${race.prizePoolUsdt.toFixed(2)} USDT Pool)`,
@@ -4039,7 +4237,7 @@ export function createApiRouter() {
       notifyUsersByEmail?: boolean;
     };
 
-    const generated = `VAL-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const generated = `HD-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
     const cleanCode = (code || '').trim()
       ? (code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24)
       : generated;
@@ -4108,7 +4306,7 @@ export function createApiRouter() {
     await upsertCashCodeDb(record);
 
     if (notifyUsersByEmail === true && record.enabled) {
-      const siteName = (getSiteSettings().siteName || 'Valence').trim() || 'Valence';
+      const siteName = (getSiteSettings().siteName || 'HourDrop').trim() || 'HourDrop';
       const wagerNote =
         record.wagerMultiplier > 0
           ? `${record.wagerMultiplier}x wager in Bonus Wallet`
